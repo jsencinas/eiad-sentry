@@ -5,6 +5,8 @@ detection meanwhile), so it never runs in the detection loop:
 
 - the loop `submit()`s a frame, plus the people in it, at most once per
   `interval` and only while someone still has to show their credential;
+  or it `submit_job()`s a function that fetches a better image (the camera's
+  full-resolution still), which then also runs in the worker;
 - the worker reads the newest submitted frame and drops older ones;
 - the loop picks up finished reads with `results()`.
 
@@ -22,6 +24,12 @@ from sentry.association import Box, Person
 from sentry.credentials import TextRead
 
 Engine = Callable[[object], list[TextRead]]
+# A job returns the image to read and how to map its boxes back to the stream frame.
+Job = Callable[[], tuple[object, Callable[[Box], Box]]]
+
+
+def _same_frame(box: Box) -> Box:
+    return box
 
 
 def rapidocr_engine() -> Engine:
@@ -58,13 +66,16 @@ class CredentialReader:
         engine_factory: Callable[[], Engine] = rapidocr_engine,
         clock: Callable[[], float] = time.monotonic,
         log: Callable[[str], None] = print,
+        on_image: Callable[[object], None] | None = None,
     ) -> None:
+        """on_image: called with each image right before OCR reads it (for debugging)."""
         self.interval = interval
+        self._on_image = on_image
         self._engine_factory = engine_factory
         self._clock = clock
         self._log = log
         self._cond = threading.Condition()
-        self._job: tuple[object, list[Person]] | None = None
+        self._job: tuple[Job, list[Person]] | None = None
         self._done: list[tuple[list[TextRead], list[Person]]] = []
         self._busy = False
         self._last_submit = float("-inf")
@@ -90,8 +101,12 @@ class CredentialReader:
 
     def submit(self, frame, persons: Sequence[Person]) -> None:
         """Queue a frame for OCR (replaces any frame still waiting)."""
+        self.submit_job(lambda: (frame, _same_frame), persons)
+
+    def submit_job(self, job: Job, persons: Sequence[Person]) -> None:
+        """Queue a job that produces the image to read, run in the worker (replaces any waiting job)."""
         with self._cond:
-            self._job = (frame, list(persons))
+            self._job = (job, list(persons))
             self._last_submit = self._clock()
             self._cond.notify_all()
 
@@ -108,10 +123,13 @@ class CredentialReader:
             self._busy = job is not None
         if job is None:
             return False
-        frame, persons = job
+        make_image, persons = job
         try:
-            reads = engine(frame)
-        except Exception as e:  # noqa: BLE001 - a bad frame must not stop the reader
+            image, to_frame = make_image()
+            if self._on_image is not None:
+                self._on_image(image)
+            reads = [TextRead(r.text, to_frame(r.box)) for r in engine(image)]
+        except Exception as e:  # noqa: BLE001 - a bad frame or a failed fetch must not stop the reader
             self._log(f"[credential] OCR failed: {e}")
             reads = []
         with self._cond:
