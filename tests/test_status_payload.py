@@ -42,3 +42,16 @@ def test_an_unregistered_matricula_is_shown():
     assert status_payload({}, "", unregistered="A07654321")["unregistered"] == "A07654321"
     assert status_payload({}, "")["unregistered"] is None
     assert card_text(too_close=False, read=True, unregistered="A07654321") == "Matricula A07654321 no registrada"
+
+
+def test_hold_still_while_the_photo_is_taken():
+    from sentry.output import CARD_PHOTO_TEXT, CARD_READ_TEXT, card_text
+
+    assert card_text(too_close=False, read=False, photo=True) == CARD_PHOTO_TEXT
+    assert card_text(too_close=False, read=False, too_far=True, photo=True) == CARD_PHOTO_TEXT
+    assert card_text(too_close=False, read=True, photo=True) == CARD_READ_TEXT
+
+
+def test_status_says_when_a_photo_is_being_taken():
+    assert status_payload({}, "")["taking_photo"] is False
+    assert status_payload({}, "", taking_photo=True)["taking_photo"] is True

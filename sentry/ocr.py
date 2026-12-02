@@ -107,6 +107,7 @@ class CredentialReader:
         self._job: tuple[Job, list[Person]] | None = None
         self._done: list[tuple[list[TextRead], list[Person]]] = []
         self._busy = False
+        self._photo = False  # a still is being taken: the card must not move
         self._last_submit = float("-inf")
         self._stop = False
         self._thread: threading.Thread | None = None
@@ -132,12 +133,22 @@ class CredentialReader:
         """Queue a frame for OCR (replaces any frame still waiting)."""
         self.submit_job(lambda: (frame, _same_frame), persons)
 
-    def submit_job(self, job: Job, persons: Sequence[Person]) -> None:
-        """Queue a job that produces the image to read, run in the worker (replaces any waiting job)."""
+    def submit_job(self, job: Job, persons: Sequence[Person], photo: bool = False) -> None:
+        """Queue a job that produces the image to read, run in the worker (replaces any waiting job).
+
+        photo: the job takes a still with the camera; `taking_photo()` is True
+        until it has the image.
+        """
         with self._cond:
             self._job = (job, list(persons))
+            self._photo = photo
             self._last_submit = self._clock()
             self._cond.notify_all()
+
+    def taking_photo(self) -> bool:
+        """True from a still's submission until its image arrives (the card must be held still)."""
+        with self._cond:
+            return self._photo
 
     def results(self) -> list[tuple[list[TextRead], list[Person]]]:
         """Finished reads since the last call: (text pieces, people in that frame)."""
@@ -155,7 +166,11 @@ class CredentialReader:
         make_image, persons = job
         try:
             start = self._timer()
-            image, to_frame = make_image()
+            try:
+                image, to_frame = make_image()
+            finally:
+                with self._cond:
+                    self._photo = False
             ready = self._timer()
             if self._on_image is not None:
                 self._on_image(image)

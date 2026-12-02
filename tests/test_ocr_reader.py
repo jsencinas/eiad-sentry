@@ -119,3 +119,31 @@ def test_no_timing_lines_unless_asked():
     r.submit("frame", [ALICE])
     r.run_once(lambda f: [CARD])
     assert logs == []
+
+
+def test_taking_photo_until_the_still_arrives():
+    r, _ = reader()
+    assert not r.taking_photo()
+    r.submit_job(lambda: (r.taking_photo(), lambda b: b), [ALICE], photo=True)
+    assert r.taking_photo()
+    seen = []
+    r.run_once(lambda image: seen.append(image) or [])
+    assert seen == [True]          # still "taking" while the job fetched it
+    assert not r.taking_photo()    # done once the image is in
+
+
+def test_a_failed_still_ends_the_photo():
+    r, _ = reader()
+
+    def fail():
+        raise OSError("camera busy")
+
+    r.submit_job(fail, [ALICE], photo=True)
+    r.run_once(lambda image: [])
+    assert not r.taking_photo()
+
+
+def test_stream_frames_are_not_photos():
+    r, _ = reader()
+    r.submit("frame", [ALICE])
+    assert not r.taking_photo()

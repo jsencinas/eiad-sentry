@@ -12,7 +12,7 @@ CARD = Box(100, 100, 260, 200)
 
 class FakeReader:
     def __init__(self):
-        self.frames, self.jobs = [], []
+        self.frames, self.jobs, self.photos = [], [], []
 
     def results(self):
         return []
@@ -23,8 +23,9 @@ class FakeReader:
     def submit(self, frame, persons):
         self.frames.append(frame)
 
-    def submit_job(self, job, persons):
+    def submit_job(self, job, persons, photo=False):
         self.jobs.append(job)
+        self.photos.append(photo)
 
 
 class FakeFrame:
@@ -62,6 +63,7 @@ def test_a_still_is_taken_when_a_card_is_held_up():
     step(reader, Trigger(fire=True), still=lambda card, frame: asked.append(card) or "job", cards=[CARD])
     assert asked == [CARD]
     assert reader.jobs == ["job"] and reader.frames == []
+    assert reader.photos == [True]  # the live view says to hold it still until the still is taken
 
 
 def test_no_still_and_no_frame_until_the_card_is_held_still():
@@ -130,3 +132,14 @@ def test_an_unregistered_credential_is_refused_and_reported():
     assert read_twice(identities, ReadingReader("A07654321"), db) == [1]
     assert db.calls == [("unregistered", "A07654321")]
     assert identities.recently_rejected() == "A07654321"
+
+
+def test_with_the_database_one_read_of_a_registered_student_is_enough():
+    db = FakeDB({"A01234567"})
+    identities = IdentityTracker(registered=db.is_registered)
+    waiting = update_identities(
+        identities, ReadingReader("A01234567"), SimpleNamespace(tracked_ids=[1]), {1: None},
+        SimpleNamespace(persons=[ALICE]), FakeFrame(), db,
+    )
+    assert waiting == []
+    assert db.calls == [("identified", 1, "A01234567")]

@@ -173,7 +173,9 @@ async function refresh() {
   try {
     const s = await (await fetch('/status.json', {cache: 'no-store'})).json();
     document.getElementById('stats').textContent = s.stats || '';
-    document.getElementById('card').hidden = !s.card_seen || !!s.unregistered;
+    const card = document.getElementById('card');
+    card.hidden = !(s.card_seen || s.taking_photo) || !!s.unregistered;
+    card.textContent = s.taking_photo ? 'Tomando foto, no la mueva' : 'Credencial detectada, manténgala quieta';
     const unknown = document.getElementById('unknown');
     unknown.hidden = !s.unregistered;
     unknown.textContent = s.unregistered ? 'Matrícula ' + s.unregistered + ' no registrada' : '';

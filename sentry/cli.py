@@ -100,11 +100,14 @@ def setup_demo(args):
     return detector, required, CenterInBoxRule()
 
 
-def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=False, unregistered=None) -> dict:
+def status_payload(
+    results, stats_line: str, waiting=(), names=None, card_seen=False, unregistered=None, taking_photo=False
+) -> dict:
     names = names or {}
     return {
         "stats": stats_line,
         "card_seen": card_seen,
+        "taking_photo": taking_photo,
         "unregistered": unregistered,
         "people": [
             {
@@ -199,7 +202,7 @@ def update_identities(
             if card is not None:
                 if debug:
                     clog(f"[credential] card held still at {card.width / frame.shape[1]:.0%} of the width, taking a still")
-                credential_reader.submit_job(still(card, frame), found.persons)
+                credential_reader.submit_job(still(card, frame), found.persons, photo=True)
     return waiting
 
 
@@ -262,7 +265,7 @@ def run(args) -> None:
                 for old in sorted(history.glob("*.jpg"))[:-20]:
                     old.unlink()
 
-        identities = IdentityTracker()
+        identities = IdentityTracker(registered=db.is_registered if db is not None else None)
         credential_reader = CredentialReader(on_image=on_image, log=clog, timing=args.credential_debug).start()
         url = capture_url(args.source) if args.capture_url == "auto" else args.capture_url
         if url and url != "none":
@@ -332,18 +335,20 @@ def run(args) -> None:
 
             names = identities.identities if identities is not None else {}
             rejected = identities.recently_rejected() if identities is not None else None
+            photo = credential_reader is not None and credential_reader.taking_photo()
             annotated = annotate(
                 frame, found.persons, found.ppe, results,
                 owners(found.persons, found.ppe, rule),
                 header=f"{found.inference_ms:.0f} ms",
                 waiting=waiting, names=names, cards=cards,
                 card_read=bool(cards and results and not waiting),
+                taking_photo=photo,
                 unregistered=rejected,
             )
             # PPE is only judged once the person is identified.
             alerts({t: r for t, r in results.items() if t not in waiting}, annotated)
             if hub is not None:
-                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards), rejected))
+                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards), rejected, photo))
             if args.show:
                 try:
                     cv2.imshow("Sentry", annotated)
