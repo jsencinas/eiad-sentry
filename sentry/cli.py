@@ -57,8 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--credential-debug",
         action="store_true",
-        help="with --credential: print the text OCR finds and save the last image it read "
-        "(credential_last.jpg in --save-dir), to see why a card is not recognized",
+        help="with --credential: print the text OCR finds and save the images it read "
+        "(credential_last.jpg and the last 20 in credential/, in --save-dir), "
+        "to see why a card is not recognized",
     )
     p.add_argument(
         "--capture-url",
@@ -208,8 +209,15 @@ def run(args) -> None:
             debug_dir = args.save_dir or Path("out")
             debug_dir.mkdir(parents=True, exist_ok=True)
 
+            history = debug_dir / "credential"
+            history.mkdir(exist_ok=True)
+
             def on_image(image):
                 cv2.imwrite(str(debug_dir / "credential_last.jpg"), image)
+                # They show students' credentials: keep only the last few.
+                cv2.imwrite(str(history / f"{time.strftime('%Y%m%d_%H%M%S')}.jpg"), image)
+                for old in sorted(history.glob("*.jpg"))[:-20]:
+                    old.unlink()
 
         identities = IdentityTracker()
         credential_reader = CredentialReader(on_image=on_image).start()
