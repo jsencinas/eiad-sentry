@@ -84,11 +84,22 @@ body[data-state="off"]{--frame:#4B5753}
 .read[hidden]{display:none}
 .read strong{font-weight:700;font-size:17px}
 .read span{color:#BFE3D2;font-variant-numeric:tabular-nums}
+.read.warn{background:#3D3416;border-left-color:var(--hazard)}
+.read.warn span{color:#EBDDB0}
 .signal.lost{color:var(--stop)}
 td a{color:var(--ink);text-underline-offset:3px}
 td.bad{color:var(--hazard)}
 #rep .table-wrap{max-height:min(60vh,560px);overflow:auto}
 #rep th{position:sticky;top:0;background:var(--surface)}
+.reg{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.reg label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+.reg input{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-weight:400;font-size:16px}
+.reg #regMat{width:14ch;text-transform:uppercase;font-variant-numeric:tabular-nums}
+.reg .name{flex:1;min-width:220px}
+.reg .msg{flex-basis:100%;font-size:14px;color:var(--muted)}
+.reg .msg.err{color:var(--stop)}
+.reg .msg.ok{color:var(--safe)}
+td.pending{color:var(--muted)}
 
 .power{width:100%;display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:12px;background:var(--raise);font-weight:600;text-align:left;transition:background .2s}
 .power:hover:not(:disabled){background:#34413D}
@@ -173,6 +184,10 @@ tr:first-child td{border-top:0}
           <strong>Ya puede retirar su credencial</strong>
           <span id="cardReadId"></span>
         </div>
+        <div class="read warn" id="cardUnknown" role="status" hidden>
+          <strong>Matrícula no registrada</strong>
+          <span id="cardUnknownId"></span>
+        </div>
         <span class="signal" id="signal" role="status"></span>
       </div>
       <div class="block">
@@ -189,8 +204,9 @@ tr:first-child td{border-top:0}
   </section>
 
   <nav class="tabs" role="tablist">
-    <button class="tab" id="btnLab" role="tab" aria-selected="true" aria-controls="lab" onclick="showRep(false)">Laboratorio</button>
-    <button class="tab" id="btnRep" role="tab" aria-selected="false" aria-controls="rep" onclick="showRep(true)">Reportes</button>
+    <button class="tab" id="btnLab" role="tab" aria-selected="true" aria-controls="lab" onclick="showTab('lab')">Laboratorio</button>
+    <button class="tab" id="btnRep" role="tab" aria-selected="false" aria-controls="rep" onclick="showTab('rep')">Reportes</button>
+    <button class="tab" id="btnEst" role="tab" aria-selected="false" aria-controls="est" onclick="showTab('est')">Estudiantes</button>
   </nav>
 
   <section class="panel open" id="lab" role="tabpanel" aria-labelledby="btnLab">
@@ -209,6 +225,27 @@ tr:first-child td{border-top:0}
       <table>
         <thead><tr><th>Hora</th><th>Persona</th><th>Le falta</th><th>Foto</th></tr></thead>
         <tbody id="repRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="est" role="tabpanel" aria-labelledby="btnEst">
+    <form class="reg" id="regForm" onsubmit="registrar(event)">
+      <label>Matrícula
+        <input id="regMat" required maxlength="9" placeholder="A01234567" autocomplete="off"
+               pattern="[AaLl]0[0-9]{7}" title="A0 o L0 seguida de 7 dígitos">
+      </label>
+      <label class="name">Nombre (opcional)
+        <input id="regName" placeholder="Se lee de la credencial si lo dejas vacío" autocomplete="off">
+      </label>
+      <button class="btn" id="regBtn">Registrar estudiante</button>
+      <span class="msg" id="regMsg" role="status">Solo los estudiantes registrados pueden entrar con su credencial.</span>
+    </form>
+    <p class="sum" id="estSum"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Matrícula</th><th>Nombre</th></tr></thead>
+        <tbody id="estRows"></tbody>
       </table>
     </div>
   </section>
@@ -344,6 +381,12 @@ async function cargarDeteccion() {
     $("cardRead").hidden = !leida;
     $("cardReadId").textContent = leida ? "Credencial leída: " + d.credencial_leida : "";
 
+    const ajena = !sinSenal && !leida && d.credencial_no_registrada;
+    $("cardUnknown").hidden = !ajena;
+    $("cardUnknownId").textContent = ajena
+        ? d.credencial_no_registrada + " no está en la lista de estudiantes. Regístrela en la pestaña Estudiantes."
+        : "";
+
     const s = $("signal");
     s.classList.toggle("lost", sinSenal);
     s.textContent = sinSenal ? "La cámara no envía imagen: revisa el detector y la cámara"
@@ -433,7 +476,7 @@ async function cargarReportes() {
 
     filas.forEach(r => {
         const fila = document.createElement("tr");
-        const celdas = [formatoFecha(r.creado), "Persona #" + r.track_id, r.faltante];
+        const celdas = [formatoFecha(r.creado), r.persona || "Persona #" + r.track_id, r.faltante];
         celdas.forEach((valor, i) => {
             const td = document.createElement("td");
             td.textContent = valor;
@@ -460,14 +503,65 @@ async function cargarReportes() {
     }
 }
 
-function showRep(open) {
-    $("rep").classList.toggle("open", open);
-    $("lab").classList.toggle("open", !open);
-    $("btnRep").setAttribute("aria-selected", open);
-    $("btnLab").setAttribute("aria-selected", !open);
+const TABS = {lab: "btnLab", rep: "btnRep", est: "btnEst"};
 
-    if (open) {
-        cargarReportes().catch(console.error);
+function showTab(name) {
+    for (const [panel, button] of Object.entries(TABS)) {
+        $(panel).classList.toggle("open", panel === name);
+        $(button).setAttribute("aria-selected", panel === name);
+    }
+    if (name === "rep") cargarReportes().catch(console.error);
+    if (name === "est") cargarEstudiantes().catch(console.error);
+}
+
+// Registered students: the detector only lets these in.
+async function cargarEstudiantes() {
+    const filas = await api("/api/estudiantes");
+
+    $("estRows").replaceChildren();
+    $("estSum").textContent = filas.length === 1
+        ? "1 estudiante registrado"
+        : filas.length + " estudiantes registrados";
+
+    filas.forEach(e => {
+        const fila = document.createElement("tr");
+        const mat = document.createElement("td");
+        mat.textContent = e.matricula;
+        const nombre = document.createElement("td");
+        nombre.textContent = e.nombre || "Se leerá de su credencial";
+        if (!e.nombre) nombre.className = "pending";
+        fila.append(mat, nombre);
+        $("estRows").appendChild(fila);
+    });
+
+    if (!filas.length) {
+        agregarFila("estRows", ["Nadie registrado todavía", "-"]);
+    }
+}
+
+async function registrar(evento) {
+    evento.preventDefault();
+    const msg = $("regMsg");
+    const matricula = $("regMat").value.trim().toUpperCase();
+    $("regBtn").disabled = true;
+    try {
+        const r = await fetch("/api/estudiantes", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({matricula, nombre: $("regName").value})
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || "No se pudo registrar (error " + r.status + ")");
+        msg.className = "msg ok";
+        msg.textContent = "Registrado " + d.matricula + ". Ya puede entrar con su credencial.";
+        $("regForm").reset();
+        $("regMat").focus();
+        await cargarEstudiantes();
+    } catch (error) {
+        msg.className = "msg err";
+        msg.textContent = error.message;
+    } finally {
+        $("regBtn").disabled = false;
     }
 }
 

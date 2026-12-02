@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import psycopg
@@ -36,17 +37,49 @@ def inicio():
 @app.get("/api/en-laboratorio")
 def en_laboratorio():
     return jsonify(consulta("""
-        SELECT p.nombre, a.entrada FROM accesos a
-        JOIN personas p ON p.id = a.persona_id
+        SELECT COALESCE(p.nombre, p.matricula) AS nombre, a.entrada FROM accesos a
+        JOIN personas p ON p.matricula = a.matricula
         WHERE a.salida IS NULL ORDER BY a.entrada"""))
 
 
 @app.get("/api/historial")
 def historial():
     return jsonify(consulta("""
-        SELECT p.nombre, a.entrada, a.salida FROM accesos a
-        JOIN personas p ON p.id = a.persona_id
+        SELECT COALESCE(p.nombre, p.matricula) AS nombre, a.entrada, a.salida FROM accesos a
+        JOIN personas p ON p.matricula = a.matricula
         ORDER BY a.entrada DESC LIMIT 200"""))
+
+
+# --- Registered students: only they are identified by the detector -----------
+
+MATRICULA = re.compile(r"^[AL]0[0-9]{7}$")
+
+
+@app.get("/api/estudiantes")
+def estudiantes():
+    """Registered students; nombre is null until the detector reads it from the credential."""
+    return jsonify(consulta("SELECT matricula, nombre FROM personas ORDER BY nombre NULLS LAST, matricula"))
+
+
+@app.post("/api/estudiantes")
+def registrar_estudiante():
+    """Register a student: {"matricula": "A01234567", "nombre": "..." (optional)}."""
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or not isinstance(d.get("matricula"), str):
+        return jsonify(error="Falta la matrícula"), 400
+    matricula = d["matricula"].strip().upper()
+    if not MATRICULA.match(matricula):
+        return jsonify(error="La matrícula debe ser A0 o L0 seguida de 7 dígitos, por ejemplo A01234567"), 400
+    nombre = d.get("nombre")
+    nombre = " ".join(nombre.split()) if isinstance(nombre, str) and nombre.strip() else None
+    fila = consulta("""
+        INSERT INTO personas (matricula, nombre) VALUES (%s, %s)
+        ON CONFLICT (matricula) DO NOTHING
+        RETURNING matricula, nombre
+    """, (matricula, nombre), uno=True, commit=True)
+    if fila is None:
+        return jsonify(error=f"La matrícula {matricula} ya está registrada"), 409
+    return jsonify(fila), 201
 
 
 @app.get("/api/reportes")
@@ -126,17 +159,20 @@ def deteccion():
     """Live state from the camera: people in view and what they lack.
 
     `credencial_leida` is the matrícula of a credential read in the last
-    few seconds (the detector opened that student's entry), or null.
+    few seconds (the detector opened that student's entry), or null;
+    `credencial_no_registrada` is a matrícula read in the last few seconds
+    that is not registered, or null.
     """
     estado = consulta("""
         SELECT cantidad_personas, sin_lentes, sin_bata, sin_credencial, proteccion,
-               deteccion_estado, ultima_deteccion
+               deteccion_estado, ultima_deteccion,
+               CASE WHEN no_registrada_en > now() - make_interval(secs => %s)
+                    THEN no_registrada END AS credencial_no_registrada
         FROM public.estado_laboratorio
         WHERE id = 1
-    """, uno=True)
+    """, (CREDENCIAL_LEIDA_SEGUNDOS,), uno=True)
     leida = consulta("""
-        SELECT p.matricula FROM public.accesos a
-        JOIN public.personas p ON p.id = a.persona_id
+        SELECT a.matricula FROM public.accesos a
         WHERE a.entrada > now() - make_interval(secs => %s)
         ORDER BY a.entrada DESC
         LIMIT 1
@@ -148,12 +184,14 @@ def deteccion():
 
 @app.get("/api/incidencias")
 def incidencias():
-    """Latest PPE alerts: when, which tracked person, what was missing."""
+    """Latest PPE alerts: when, who (or which tracked person), what was missing."""
     return jsonify(consulta("""
-        SELECT id, creado, track_id, falta_lentes, falta_bata, faltante,
-               foto IS NOT NULL AS tiene_foto
-        FROM public.incidencias
-        ORDER BY creado DESC
+        SELECT i.id, i.creado, i.track_id, i.falta_lentes, i.falta_bata, i.faltante,
+               i.foto IS NOT NULL AS tiene_foto,
+               COALESCE(p.nombre, p.matricula) AS persona
+        FROM public.incidencias i
+        LEFT JOIN public.personas p ON p.matricula = i.matricula
+        ORDER BY i.creado DESC
         LIMIT 100
     """))
 
