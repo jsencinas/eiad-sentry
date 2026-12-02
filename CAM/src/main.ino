@@ -5,7 +5,7 @@
 //
 // The still is for reading the matrícula on a student's credential, which is
 // too small in the 640x480 stream. The sensor switches to 1600x1200 for one
-// frame and back, so the stream pauses for about half a second. It is served
+// frame and back, so the stream pauses for about a second. It is served
 // on its own port: the stream keeps the port-80 server busy while the Pi
 // watches it.
 //
@@ -77,6 +77,8 @@ static bool canCapture = false;  // full-resolution stills need PSRAM and hardwa
 static const framesize_t STREAM_SIZE = FRAMESIZE_VGA;   // 640x480
 static const framesize_t CAPTURE_SIZE = FRAMESIZE_UXGA; // 1600x1200
 static const int CAPTURE_JPEG_QUALITY = 8;              // sharper text; a still can be bigger
+static const int SETTLE_MIN_FRAMES = 3;   // full-size frames to drop at least (exposure adapting)
+static const int SETTLE_MAX_FRAMES = 10;  // then take the still anyway
 
 // Written by the HTTP server task, read by loop() for the stats line.
 static std::atomic<uint32_t> framesSent{0};
@@ -313,6 +315,26 @@ static void flushFrames(int count) {
   }
 }
 
+// After the switch to 1600x1200, auto-exposure takes a few frames to adapt
+// (the first stills came out nearly black). Frames are dropped until their
+// JPEG size, which grows with brightness, changes by less than 10 %.
+static camera_fb_t *settledStill() {
+  size_t previous = 0;
+  int fullSize = 0;
+  for (int i = 0; i < SETTLE_MAX_FRAMES + 2; i++) {
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (!fb) return nullptr;
+    if (fb->width == 1600) {
+      fullSize++;
+      bool steady = previous && fb->len * 10 >= previous * 9 && fb->len * 10 <= previous * 11;
+      if ((fullSize >= SETTLE_MIN_FRAMES && steady) || fullSize >= SETTLE_MAX_FRAMES) return fb;
+      previous = fb->len;
+    }
+    esp_camera_fb_return(fb);
+  }
+  return esp_camera_fb_get();
+}
+
 // One 1600x1200 JPEG. The frame is copied out so the sensor can go back to
 // the stream's size before the (slower) send over WiFi.
 static esp_err_t captureHandler(httpd_req_t *req) {
@@ -330,9 +352,7 @@ static esp_err_t captureHandler(httpd_req_t *req) {
   sensor_t *s = esp_camera_sensor_get();
   s->set_framesize(s, CAPTURE_SIZE);
   s->set_quality(s, CAPTURE_JPEG_QUALITY);
-  flushFrames(2);  // frames already in the buffers are still at the old size
-
-  camera_fb_t *fb = esp_camera_fb_get();
+  camera_fb_t *fb = settledStill();
   uint8_t *copy = nullptr;
   size_t len = 0;
   uint16_t width = 0, height = 0;
