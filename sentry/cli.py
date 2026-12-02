@@ -136,6 +136,10 @@ def update_identities(
             print(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else ""))
             if db is not None:
                 db.identified(track_id, matricula, name)
+    for track_id, old in identities.rejoin(found.persons).items():
+        print(f"[credential] #{track_id} is #{old} ({identities.identities[track_id]}) again")
+        if db is not None:
+            db.rejoined(track_id, old)
     for track_id, matricula in identities.forget_missing(smoother.tracked_ids).items():
         print(f"[credential] #{track_id} ({matricula}) left")
         if db is not None:

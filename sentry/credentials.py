@@ -11,7 +11,9 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
   after `confirm_reads` matching reads within `window` seconds. One read is
   enough by default: in tests on the camera, a still either read the whole
   card or no matrícula at all, never a wrong one, and only about 2 stills in
-  5 were readable. It also reports who left the frame.
+  5 were readable. It also reports who left the frame, and gives a student
+  their identity back when the tracker loses them for a moment and starts
+  a new track where they were (`rejoin`).
 """
 
 from __future__ import annotations
@@ -100,9 +102,48 @@ class IdentityTracker:
 
     confirm_reads: int = 1
     window: float = 10.0
+    grace: float = 10.0  # seconds a lost student can come back as a new track
+    reach: float = 1.0  # how far (in their box widths) from where they were last seen
     clock: Callable[[], float] = time.monotonic
     identities: dict[int, str] = field(default_factory=dict)
     _pending: dict[int, _Candidate] = field(default_factory=dict, repr=False)
+    _last_seen: dict[int, tuple[Box, float]] = field(default_factory=dict, repr=False)
+
+    def rejoin(self, persons: Sequence[Person]) -> dict[int, int]:
+        """Hand identities over to new tracks of the same students; return new -> old track ID.
+
+        A student is the same if an identified track stopped being seen less
+        than `grace` seconds ago, and a new, unidentified one appeared near
+        where it was last seen. The nearest lost track wins.
+        """
+        now = self.clock()
+        visible = {p.track_id for p in persons}
+        for p in persons:
+            if p.track_id in self.identities:
+                self._last_seen[p.track_id] = (p.box, now)
+        lost = {
+            t: box for t, (box, seen) in self._last_seen.items()
+            if t not in visible and t in self.identities and now - seen <= self.grace
+        }
+        moved = {}
+        for p in persons:
+            if p.track_id in self.identities or not lost:
+                continue
+            px, py = p.box.center
+
+            def distance(t: int) -> float:
+                lx, ly = lost[t].center
+                return ((px - lx) ** 2 + (py - ly) ** 2) ** 0.5
+
+            old = min(lost, key=distance)
+            if distance(old) > self.reach * lost[old].width:
+                continue
+            self.identities[p.track_id] = self.identities.pop(old)
+            self._last_seen[p.track_id] = (p.box, now)
+            del self._last_seen[old], lost[old]
+            self._pending.pop(p.track_id, None)
+            moved[p.track_id] = old
+        return moved
 
     def needs_credential(self, track_ids: Iterable[int]) -> list[int]:
         return [t for t in track_ids if t not in self.identities]
@@ -131,6 +172,7 @@ class IdentityTracker:
         left = {t: m for t, m in self.identities.items() if t not in still}
         for t in left:
             del self.identities[t]
+            self._last_seen.pop(t, None)
         for t in [t for t in self._pending if t not in still]:
             del self._pending[t]
         return left

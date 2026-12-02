@@ -220,6 +220,10 @@ class DatabaseWriter:
         """A student showed their credential: record the person and their entry."""
         self._queue(("identified", track_id, (matricula, name)))
 
+    def rejoined(self, track_id: int, old_track_id: int) -> None:
+        """A lost student came back as a new track: their open entry follows them."""
+        self._queue(("rejoined", track_id, old_track_id))
+
     def departed(self, track_id: int) -> None:
         """An identified student left the frame: close their entry."""
         self._queue(("departed", track_id, None))
@@ -308,6 +312,9 @@ class DatabaseWriter:
                 persona_id = cur.fetchone()[0]
                 cur.execute(OPEN_ACCESO, (persona_id,))
                 self._accesos[track_id] = (persona_id, cur.fetchone()[0])
+            elif kind == "rejoined":
+                if data in self._accesos:
+                    self._accesos[track_id] = self._accesos.pop(data)
             elif kind == "departed":
                 entry = self._accesos.get(track_id)
                 if entry is not None:

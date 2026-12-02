@@ -272,6 +272,20 @@ def test_leaving_the_frame_closes_the_entry():
     assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", (101,)), ("accesos", (acceso_id,))]
 
 
+def test_a_rejoined_student_keeps_their_entry():
+    writer, db, _, _ = make_writer(credentials=True)
+    writer.identified(5, "A01234567")
+    writer.rejoined(8, 5)
+    writer.incident(8, ["coat"])
+    writer.departed(5)  # the old track: nothing to close any more
+    writer.step()
+    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", (101,))]
+    assert ("incidencias", (8, False, True, None, 101)) in db.writes
+    writer.departed(8)
+    writer.step()
+    assert ("accesos", (102,)) in db.writes
+
+
 def test_stopping_the_detector_closes_open_entries():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")

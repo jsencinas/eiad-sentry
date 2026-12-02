@@ -119,3 +119,38 @@ def test_names_that_contain_a_card_word_are_kept():
 def test_no_name_without_a_name_line():
     assert find_name(["G"]) is None
     assert find_name(["Ago-Dl= 2626", "CAMPUS CUADALAIARA", "de Monterrey"]) is None
+
+
+def lost_and_found(clock, gap, new_box):
+    """Student #1 is identified, the tracker loses them, and #2 appears `gap` seconds later."""
+    ids = IdentityTracker(grace=10.0, clock=clock)
+    ids.add_reads({1: ["A01234567"]})
+    ids.rejoin([Person(1, Box(100, 0, 300, 600))])
+    clock.t = gap
+    return ids, ids.rejoin([Person(2, new_box)])
+
+
+def test_a_lost_student_gets_their_identity_back():
+    ids, moved = lost_and_found(Clock(), 3.0, Box(140, 0, 340, 600))
+    assert moved == {2: 1}
+    assert ids.identities == {2: "A01234567"}
+    assert ids.forget_missing([2]) == {}  # #1 is not reported as gone
+
+
+def test_someone_appearing_far_away_is_not_the_lost_student():
+    ids, moved = lost_and_found(Clock(), 3.0, Box(900, 0, 1100, 600))
+    assert moved == {} and ids.needs_credential([2]) == [2]
+
+
+def test_after_the_grace_period_a_new_track_needs_the_credential():
+    ids, moved = lost_and_found(Clock(), 15.0, Box(140, 0, 340, 600))
+    assert moved == {} and ids.needs_credential([2]) == [2]
+
+
+def test_an_identified_student_still_in_view_is_not_handed_over():
+    clock = Clock()
+    ids = IdentityTracker(clock=clock)
+    ids.add_reads({1: ["A01234567"]})
+    alice, bob = Person(1, Box(100, 0, 300, 600)), Person(2, Box(150, 0, 350, 600))
+    assert ids.rejoin([alice, bob]) == {}
+    assert ids.needs_credential([1, 2]) == [2]
