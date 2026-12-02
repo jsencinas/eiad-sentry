@@ -117,6 +117,23 @@ def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=F
     }
 
 
+_last_card_log = [float("-inf")]
+
+
+def _log_card(card, frame_width: int, every: float = 2.0) -> None:
+    """Debug: how big the biggest card is and whether a still can be taken (every few seconds)."""
+    from sentry.card import too_close, too_far
+
+    now = time.monotonic()
+    if now - _last_card_log[0] < every:
+        return
+    _last_card_log[0] = now
+    why = ("too far, asking to bring it closer" if too_far(card, frame_width)
+           else "too close, asking to move it back" if too_close(card, frame_width)
+           else "readable, a still is taken once it is held still")
+    print(f"[credential] card at {card.width / frame_width:.0%} of the width: {why}")
+
+
 def update_identities(
     identities, credential_reader, smoother, results, found, frame, db,
     debug=False, cards=(), trigger=None, still=None,
@@ -167,6 +184,8 @@ def update_identities(
             # (the live view tells the person which way).
             readable = [c for c in cards
                         if not too_close(c, frame.shape[1]) and not too_far(c, frame.shape[1])]
+            if debug and cards:
+                _log_card(cards[0], frame.shape[1])
             card = trigger.update(readable)
             if card is not None:
                 credential_reader.submit_job(still(card, frame), found.persons)
