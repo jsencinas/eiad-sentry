@@ -32,6 +32,26 @@ def _same_frame(box: Box) -> Box:
     return box
 
 
+# Text detection thresholds, lower than RapidOCR's defaults (0.3 / 0.5): the
+# camera's soft, low-contrast print is otherwise not detected as text at all.
+OCR_PARAMS = {"Det.thresh": 0.15, "Det.box_thresh": 0.3, "Det.unclip_ratio": 2.0}
+
+
+def enhance(image):
+    """Grayscale, local contrast (CLAHE) and sharpening: makes a camera's soft print readable.
+
+    On a real still of a credential, RapidOCR read nothing from the plain
+    image and the full name and matrícula after this.
+    """
+    import cv2
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    gray = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+    blurred = cv2.GaussianBlur(gray, (0, 0), 3)
+    sharp = cv2.addWeighted(gray, 2.5, blurred, -1.5, 0)
+    return cv2.cvtColor(sharp, cv2.COLOR_GRAY2BGR)
+
+
 def rapidocr_engine() -> Engine:
     """Build the RapidOCR engine: image -> text pieces with their boxes."""
     try:
@@ -41,10 +61,10 @@ def rapidocr_engine() -> Engine:
             '--credential needs OCR: pip install onnxruntime && pip install --no-deps rapidocr '
             "(see the README for its other dependencies)"
         ) from None
-    ocr = RapidOCR()
+    ocr = RapidOCR(params=OCR_PARAMS)
 
     def read(image) -> list[TextRead]:
-        out = ocr(image)
+        out = ocr(enhance(image))
         if out.boxes is None or out.txts is None:
             return []
         reads = []
