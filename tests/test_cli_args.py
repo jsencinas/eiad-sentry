@@ -19,3 +19,8 @@ def test_quarter_turns_are_accepted(degrees):
 def test_other_angles_are_rejected():
     with pytest.raises(SystemExit):
         parse("--rotate", "45")
+
+
+def test_stills_come_from_the_camera_by_default():
+    assert parse().capture_url == "auto"
+    assert parse("--capture-url", "none").capture_url == "none"
