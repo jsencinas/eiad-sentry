@@ -58,3 +58,36 @@ def test_an_ocr_error_does_not_stop_the_reader():
     r.submit("frame", [ALICE])
     assert r.run_once(broken)
     assert r.results() == [([], [ALICE])]
+
+
+def test_a_job_fetches_the_image_and_maps_its_text_back_to_the_frame():
+    r, _ = reader()
+
+    def still():
+        return "still", lambda b: Box(b.x1 / 2, b.y1 / 2, b.x2 / 2, b.y2 / 2)
+
+    seen = []
+    r.submit_job(still, [ALICE])
+    r.run_once(lambda img: seen.append(img) or [TextRead("A01234567", Box(20, 20, 100, 40))])
+    assert seen == ["still"]
+    assert r.results() == [([TextRead("A01234567", Box(10, 10, 50, 20))], [ALICE])]
+
+
+def test_a_failed_fetch_does_not_stop_the_reader():
+    r, _ = reader()
+
+    def unreachable():
+        raise OSError("camera did not answer")
+
+    r.submit_job(unreachable, [ALICE])
+    assert r.run_once(lambda img: [CARD])
+    assert r.results() == [([], [ALICE])]
+    assert not r.run_once(lambda img: [])
+
+
+def test_each_image_is_shown_to_the_debug_hook_before_ocr():
+    shown = []
+    r, _ = reader(on_image=shown.append)
+    r.submit("frame", [ALICE])
+    r.run_once(lambda f: [])
+    assert shown == ["frame"]
