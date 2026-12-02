@@ -223,3 +223,36 @@ def test_a_name_read_once_is_remembered_until_they_leave():
     assert ids.name_of(1) == "Ana Sofía Ramírez Torres"
     ids.forget_missing([])
     assert ids.name_of(1) is None
+
+
+REGISTERED = {"A01234567", "A07777777"}
+
+
+def test_one_read_of_a_registered_matricula_identifies():
+    ids = IdentityTracker(clock=Clock(), registered=REGISTERED.__contains__)
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
+
+
+def test_an_unregistered_matricula_still_needs_two_reads():
+    clock = Clock()
+    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
+    assert ids.add_reads({1: [("A09999999", SURE)]}) == {}
+    clock.t = 1.0
+    assert ids.add_reads({1: [("A09999999", SURE)]}) == {1: "A09999999"}  # then refused as unregistered
+
+
+def test_an_unregistered_misread_does_not_hold_back_a_registered_read():
+    # On the camera a 6 was once read as 5: that matrícula is not registered.
+    clock = Clock()
+    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
+    assert ids.add_reads({1: [("A01234561", SURE)]}) == {}
+    clock.t = 1.0
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
+
+
+def test_two_registered_matriculas_read_once_each_wait_for_another_read():
+    clock = Clock()
+    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
+    assert ids.add_reads({1: [("A01234567", UNSURE), ("A07777777", UNSURE)]}) == {}
+    clock.t = 1.0
+    assert ids.add_reads({1: [("A07777777", UNSURE)]}) == {1: "A07777777"}

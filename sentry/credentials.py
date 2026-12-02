@@ -9,11 +9,14 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
   center inside their box), or to the only person in view.
 - `IdentityTracker`: one state per tracked person. A matrícula is accepted
   after `confirm_reads` matching reads within `window` seconds, if no other
-  matrícula was read as often. One read is never enough, however confident
+  matrícula was read as often. Without a registered list, one read is never enough, however confident
   the OCR is: on the camera a wrong matrícula scored 0.93 and correct ones
   0.91-0.98. Only about 1 still in 6 reads the matrícula exactly, so the
   window is long (a minute of holding the card up), and a misread that
-  repeats (6 read as 8) must still lose to the right reading. It also reports who left the frame, and gives a student their
+  repeats (6 read as 8) must still lose to the right reading. With a list of
+  registered matrículas (`registered`), one read of a registered one is
+  enough: a misread is almost never another registered student's matrícula,
+  and unregistered reads do not count against a registered one. It also reports who left the frame, and gives a student their
   identity back when the tracker loses them for a moment and starts a new
   track where they were (`rejoin`).
 """
@@ -130,6 +133,8 @@ class IdentityTracker:
     grace: float = 10.0  # seconds a lost student can come back as a new track
     reach: float = 1.0  # how far (in their box widths) from where they were last seen
     clock: Callable[[], float] = time.monotonic
+    # Is this matrícula registered? With it, one read of a registered matrícula confirms it.
+    registered: Callable[[str], bool] | None = None
     identities: dict[int, str] = field(default_factory=dict)
     _pending: dict[int, _Candidate] = field(default_factory=dict, repr=False)
     _last_seen: dict[int, tuple[Box, float]] = field(default_factory=dict, repr=False)
@@ -207,12 +212,16 @@ class IdentityTracker:
             cand.reads = [(m, t) for m, t in cand.reads if now - t <= self.window]
             cand.reads.extend((m, now) for m, _ in ids)
             counts = Counter(m for m, _ in cand.reads)
-            ranked = counts.most_common(2)
+            known = [(m, c) for m, c in counts.most_common() if self.registered is not None and self.registered(m)]
+            if known:  # one read is enough, unless another registered matrícula was read as often
+                ranked, needed = known[:2], 1
+            else:
+                ranked, needed = counts.most_common(2), self.confirm_reads
             if not ranked:
                 continue
             matricula, count = ranked[0]
             runner_up = ranked[1][1] if len(ranked) > 1 else 0
-            if count >= self.confirm_reads and count > runner_up:
+            if count >= needed and count > runner_up:
                 self.identities[track_id] = matricula
                 self._pending.pop(track_id, None)
                 confirmed[track_id] = matricula
