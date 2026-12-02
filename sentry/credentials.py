@@ -13,10 +13,13 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
   the OCR is: on the camera a wrong matrícula scored 0.93 and correct ones
   0.91-0.98. Only about 1 still in 6 reads the matrícula exactly, so the
   window is long (a minute of holding the card up), and a misread that
-  repeats (6 read as 8) must still lose to the right reading. With a list of
-  registered matrículas (`registered`), one read of a registered one is
-  enough: a misread is almost never another registered student's matrícula,
-  and unregistered reads do not count against a registered one. It also reports who left the frame, and gives a student their
+  repeats (6 read as 8) must still lose to the right reading. With the
+  registered students (`roster`: matrícula -> name), each read goes through
+  `check_read`: one read is enough when the name on the card matches the
+  registered one, a read whose name belongs to someone else is dropped, and
+  unregistered reads do not count against a registered one. Classmates'
+  matrículas are often consecutive, so a 6 read as 5 can be another
+  registered student: the name is what tells them apart. It also reports who left the frame, and gives a student their
   identity back when the tracker loses them for a moment and starts a new
   track where they were (`rejoin`).
 """
@@ -25,7 +28,9 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -119,9 +124,50 @@ def assign_reads(reads: Iterable[TextRead], persons: Sequence[Person]) -> dict[i
     return out
 
 
+def _words(name: str) -> list[str]:
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    return [w for w in re.split(r"[^a-z]+", plain) if len(w) >= 3]
+
+
+def names_match(read: str, registered: str, similar: float = 0.75) -> bool:
+    """Does a name read by OCR (letters may be wrong, words missing) match a registered one?
+
+    Most of the words read, and at least two, must each look like a word of
+    the registered name.
+    """
+    words, known = _words(read), _words(registered)
+    hits = sum(any(SequenceMatcher(None, w, k).ratio() >= similar for k in known) for w in words)
+    return hits >= 2 and hits >= 0.6 * len(words)
+
+
+def _one_digit_off(a: str, b: str) -> bool:
+    return len(a) == len(b) and a[:2] == b[:2] and sum(x != y for x, y in zip(a, b)) <= 1
+
+
+def check_read(matricula: str, name: str | None, roster: Mapping[str, str | None]) -> tuple[str | None, bool]:
+    """Check a read against the registered students: (matrícula to count, or None to drop it; trusted).
+
+    Trusted means the name on the card matches the registered student's, so
+    one read is enough. When the name matches a registered student whose
+    matrícula is one digit off, the digit was misread: count theirs.
+    """
+    if name:
+        owners = [m for m, known in roster.items()
+                  if known and _one_digit_off(m, matricula) and names_match(name, known)]
+        if len(owners) == 1:
+            return owners[0], True
+    if matricula not in roster:
+        return matricula, False  # refused once confirmed, and shown as not registered
+    known = roster[matricula]
+    if known and name:
+        return None, False  # the name on the card is someone else's
+    return matricula, False  # nothing to compare: needs another read
+
+
 @dataclass
 class _Candidate:
     reads: list[tuple[str, float]] = field(default_factory=list)
+    trusted: dict[str, float] = field(default_factory=dict)  # matrícula -> when its name matched
 
 
 @dataclass
@@ -133,8 +179,8 @@ class IdentityTracker:
     grace: float = 10.0  # seconds a lost student can come back as a new track
     reach: float = 1.0  # how far (in their box widths) from where they were last seen
     clock: Callable[[], float] = time.monotonic
-    # Is this matrícula registered? With it, one read of a registered matrícula confirms it.
-    registered: Callable[[str], bool] | None = None
+    # The registered students (matrícula -> name or None); with it, reads go through check_read.
+    roster: Callable[[], Mapping[str, str | None]] | None = None
     identities: dict[int, str] = field(default_factory=dict)
     _pending: dict[int, _Candidate] = field(default_factory=dict, repr=False)
     _last_seen: dict[int, tuple[Box, float]] = field(default_factory=dict, repr=False)
@@ -210,11 +256,25 @@ class IdentityTracker:
                 continue
             cand = self._pending.setdefault(track_id, _Candidate())
             cand.reads = [(m, t) for m, t in cand.reads if now - t <= self.window]
-            cand.reads.extend((m, now) for m, _ in ids)
+            cand.trusted = {m: t for m, t in cand.trusted.items() if now - t <= self.window}
+            roster = self.roster() if self.roster is not None else None
+            for m, _ in ids:
+                if roster is None:
+                    cand.reads.append((m, now))
+                    continue
+                m, trusted = check_read(m, self._names.get(track_id), roster)
+                if m is None:
+                    continue
+                cand.reads.append((m, now))
+                if trusted:
+                    cand.trusted[m] = now
             counts = Counter(m for m, _ in cand.reads)
-            known = [(m, c) for m, c in counts.most_common() if self.registered is not None and self.registered(m)]
-            if known:  # one read is enough, unless another registered matrícula was read as often
-                ranked, needed = known[:2], 1
+            trusted = [(m, c) for m, c in counts.most_common() if m in cand.trusted]
+            known = [(m, c) for m, c in counts.most_common() if roster is not None and m in roster]
+            if trusted:  # the name matched: one read is enough, unless another one matched as often
+                ranked, needed = trusted[:2], 1
+            elif known:  # unregistered misreads do not count against a registered matrícula
+                ranked, needed = known[:2], self.confirm_reads
             else:
                 ranked, needed = counts.most_common(2), self.confirm_reads
             if not ranked:

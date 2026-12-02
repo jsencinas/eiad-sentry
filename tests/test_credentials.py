@@ -1,7 +1,9 @@
 import pytest
 
 from sentry.association import Box, Person
-from sentry.credentials import IdentityTracker, TextRead, assign_reads, find_matriculas, find_name
+from sentry.credentials import (
+    IdentityTracker, TextRead, assign_reads, check_read, find_matriculas, find_name, names_match,
+)
 
 
 @pytest.mark.parametrize(
@@ -225,34 +227,88 @@ def test_a_name_read_once_is_remembered_until_they_leave():
     assert ids.name_of(1) is None
 
 
-REGISTERED = {"A01234567", "A07777777"}
+# Made-up classmates: their matrículas are one digit apart, as in a real group.
+ROSTER = {"A01234565": "Ana Sofía Ramírez Torres", "A01234566": "Luis Fernando Ortega Peña",
+          "A07777777": None}
 
 
-def test_one_read_of_a_registered_matricula_identifies():
-    ids = IdentityTracker(clock=Clock(), registered=REGISTERED.__contains__)
-    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
+def tracker(clock, name=None):
+    ids = IdentityTracker(clock=clock, roster=lambda: ROSTER)
+    if name:
+        ids.note_name(1, name)
+    return ids
+
+
+def test_one_read_with_the_registered_name_identifies():
+    ids = tracker(Clock(), "Ana Sofia Ramirez Torres")
+    assert ids.add_reads({1: [("A01234565", UNSURE)]}) == {1: "A01234565"}
+
+
+def test_a_digit_misread_as_a_classmates_matricula_is_not_taken_for_them():
+    # On the camera a 6 was read as 5 at 0.99: the classmate with that
+    # matrícula was identified. The name on the card is Luis's, not Ana's.
+    ids = tracker(Clock(), "Luis Fernando Ortega Peña")
+    assert ids.add_reads({1: [("A01234565", SURE)]}) == {1: "A01234566"}
+
+
+def test_the_name_corrects_a_misread_digit_of_an_unregistered_matricula():
+    ids = tracker(Clock(), "Luis Femando Ortega")  # OCR letters wrong, a word missing
+    assert ids.add_reads({1: [("A01234568", UNSURE)]}) == {1: "A01234566"}
+
+
+def test_a_read_whose_name_belongs_to_nobody_near_is_dropped():
+    clock = Clock()
+    ids = tracker(clock, "Pedro Gómez Luna")
+    for t in range(3):
+        clock.t = float(t)
+        assert ids.add_reads({1: [("A01234565", SURE)]}) == {}
+
+
+def test_without_a_name_a_registered_matricula_needs_two_reads():
+    clock = Clock()
+    ids = tracker(clock)
+    assert ids.add_reads({1: [("A01234565", SURE)]}) == {}
+    clock.t = 1.0
+    assert ids.add_reads({1: [("A01234565", SURE)]}) == {1: "A01234565"}
+
+
+def test_a_student_registered_without_a_name_needs_two_reads():
+    clock = Clock()
+    ids = tracker(clock, "Ana Sofía Ramírez Torres")
+    assert ids.add_reads({1: [("A07777777", SURE)]}) == {}
+    clock.t = 1.0
+    assert ids.add_reads({1: [("A07777777", SURE)]}) == {1: "A07777777"}
 
 
 def test_an_unregistered_matricula_still_needs_two_reads():
     clock = Clock()
-    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
+    ids = tracker(clock)
     assert ids.add_reads({1: [("A09999999", SURE)]}) == {}
     clock.t = 1.0
     assert ids.add_reads({1: [("A09999999", SURE)]}) == {1: "A09999999"}  # then refused as unregistered
 
 
 def test_an_unregistered_misread_does_not_hold_back_a_registered_read():
-    # On the camera a 6 was once read as 5: that matrícula is not registered.
     clock = Clock()
-    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
-    assert ids.add_reads({1: [("A01234561", SURE)]}) == {}
+    ids = tracker(clock)
+    ids.add_reads({1: [("A01234561", SURE)]})
     clock.t = 1.0
-    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
+    ids.add_reads({1: [("A01234565", UNSURE)]})
+    clock.t = 2.0
+    assert ids.add_reads({1: [("A01234565", UNSURE)]}) == {1: "A01234565"}
 
 
-def test_two_registered_matriculas_read_once_each_wait_for_another_read():
-    clock = Clock()
-    ids = IdentityTracker(clock=clock, registered=REGISTERED.__contains__)
-    assert ids.add_reads({1: [("A01234567", UNSURE), ("A07777777", UNSURE)]}) == {}
-    clock.t = 1.0
-    assert ids.add_reads({1: [("A07777777", UNSURE)]}) == {1: "A07777777"}
+@pytest.mark.parametrize("read, registered, same", [
+    ("Luid Ortega Pefa", "Luis Ortega Peña", True),          # OCR letter mistakes
+    ("Ana Sofía Ramírez", "Ana Sofía Ramírez Torres", True),  # a word missing
+    ("Luid Ortega Pefa", "Ana Sofía Ramírez Torres", False),
+    ("Ana Torres", "Ana Sofía Ramírez Torres", True),
+    ("Ana", "Ana Sofía Ramírez Torres", False),  # one word is not enough
+])
+def test_names_are_compared_despite_ocr_mistakes(read, registered, same):
+    assert names_match(read, registered) is same
+
+
+def test_check_read_without_a_name():
+    assert check_read("A01234565", None, ROSTER) == ("A01234565", False)
+    assert check_read("A09999999", None, ROSTER) == ("A09999999", False)

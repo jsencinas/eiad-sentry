@@ -149,7 +149,7 @@ def update_identities(
     With `still` (a function card, frame -> OCR job), a still is taken once
     `trigger` says a card is being held up; otherwise stream frames are read.
     """
-    from sentry.credentials import assign_reads, find_matriculas, find_name
+    from sentry.credentials import assign_reads, check_read, find_matriculas, find_name
 
     for reads, persons in credential_reader.results():
         if debug:
@@ -161,6 +161,16 @@ def update_identities(
         if name:
             for track_id in assigned:
                 identities.note_name(track_id, name)
+        if debug and identities.roster is not None:
+            for track_id, ids in assigned.items():
+                for m, _ in ids:
+                    counted, trusted = check_read(m, identities.name_of(track_id), identities.roster())
+                    if counted is None:
+                        clog(f"[credential] #{track_id}: {m} belongs to someone else (name on the card: {identities.name_of(track_id)}), ignored")
+                    elif counted != m:
+                        clog(f"[credential] #{track_id}: {m} read, but the name is {counted}'s: one digit misread")
+                    elif m in identities.roster() and not trusted:
+                        clog(f"[credential] #{track_id}: {m} no name to compare, another read is needed")
         for track_id, matricula in identities.add_reads(assigned).items():
             if db is not None and not db.is_registered(matricula):
                 clog(f"[credential] #{track_id} showed {matricula}, which is not registered")
@@ -265,7 +275,7 @@ def run(args) -> None:
                 for old in sorted(history.glob("*.jpg"))[:-20]:
                     old.unlink()
 
-        identities = IdentityTracker(registered=db.is_registered if db is not None else None)
+        identities = IdentityTracker(roster=db.roster if db is not None else None)
         credential_reader = CredentialReader(on_image=on_image, log=clog, timing=args.credential_debug).start()
         url = capture_url(args.source) if args.capture_url == "auto" else args.capture_url
         if url and url != "none":

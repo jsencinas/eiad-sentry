@@ -97,7 +97,12 @@ class ReadingReader(FakeReader):
 
 class FakeDB:
     def __init__(self, registered):
-        self.registered, self.calls = registered, []
+        # A set of matrículas, or matrícula -> name.
+        self.registered = registered if isinstance(registered, dict) else dict.fromkeys(registered)
+        self.calls = []
+
+    def roster(self):
+        return self.registered
 
     def is_registered(self, matricula):
         return matricula in self.registered
@@ -134,12 +139,35 @@ def test_an_unregistered_credential_is_refused_and_reported():
     assert identities.recently_rejected() == "A07654321"
 
 
-def test_with_the_database_one_read_of_a_registered_student_is_enough():
-    db = FakeDB({"A01234567"})
-    identities = IdentityTracker(registered=db.is_registered)
-    waiting = update_identities(
-        identities, ReadingReader("A01234567"), SimpleNamespace(tracked_ids=[1]), {1: None},
+class NamedReader(FakeReader):
+    """A card read with its name line above the matrícula."""
+
+    def __init__(self, name, matricula):
+        super().__init__()
+        self.lines = [TextRead(name, Box(100, 60, 260, 90), 0.9), TextRead(matricula, CARD, 0.99)]
+
+    def results(self):
+        return [(self.lines, [ALICE])]
+
+
+def step_once(identities, reader, db):
+    return update_identities(
+        identities, reader, SimpleNamespace(tracked_ids=[1]), {1: None},
         SimpleNamespace(persons=[ALICE]), FakeFrame(), db,
     )
-    assert waiting == []
-    assert db.calls == [("identified", 1, "A01234567")]
+
+
+def test_with_the_database_one_read_with_the_registered_name_is_enough():
+    db = FakeDB({"A01234565": "Ana Sofía Ramírez Torres"})
+    identities = IdentityTracker(roster=db.roster)
+    assert step_once(identities, NamedReader("Ana Sofía Ramírez Torres", "A01234565"), db) == []
+    assert db.calls == [("identified", 1, "A01234565")]
+
+
+def test_a_classmates_card_misread_by_one_digit_is_theirs():
+    db = FakeDB({"A01234565": "Ana Sofía Ramírez Torres", "A01234566": "Luis Fernando Ortega Peña"})
+    identities = IdentityTracker(roster=db.roster)
+    assert step_once(identities, NamedReader("Luis Fernando Ortega Peña", "A01234565"), db) == []
+    assert db.calls == [("identified", 1, "A01234566")]
+
+

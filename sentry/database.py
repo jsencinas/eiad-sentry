@@ -21,6 +21,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Callable, Collection, Mapping, Sequence
 
 from sentry.smoothing import PersonResult, Verdict
@@ -33,7 +34,7 @@ INSERT_INCIDENT = """
 """
 
 # Credential check (migrations 005-006): registered students, by matrícula, and their entries.
-REGISTERED = "SELECT matricula FROM public.personas"
+REGISTERED = "SELECT matricula, nombre FROM public.personas"
 FILL_NAME = "UPDATE public.personas SET nombre = %s WHERE matricula = %s AND nombre IS NULL"
 # Opens the student's entry, or returns the one still open (e.g. after a detector restart).
 # No row if the student is not registered (any more).
@@ -200,7 +201,7 @@ class DatabaseWriter:
         self.refresh = refresh
         self.stale_after = stale_after
         self.roster_every = roster_every
-        self._registered: frozenset[str] | None = None  # None until first read
+        self._roster: Mapping[str, str | None] | None = None  # matrícula -> name; None until first read
         self._roster_at = float("-inf")
         self._connect = connect or _psycopg_connect
         self._clock = clock
@@ -232,7 +233,12 @@ class DatabaseWriter:
     def is_registered(self, matricula: str) -> bool:
         """True if the matrícula is in personas (as of the last read of the list)."""
         with self._lock:
-            return self._registered is not None and matricula in self._registered
+            return self._roster is not None and matricula in self._roster
+
+    def roster(self) -> Mapping[str, str | None]:
+        """The registered students, matrícula -> name (None until the detector reads it)."""
+        with self._lock:
+            return self._roster or {}
 
     def unregistered(self, matricula: str) -> None:
         """A credential was read whose matrícula is not registered: tell the dashboard."""
@@ -313,9 +319,9 @@ class DatabaseWriter:
     def _read_roster(self) -> None:
         with self._cursor() as cur:
             cur.execute(REGISTERED, ())
-            registered = frozenset(row[0] for row in cur.fetchall())
+            roster = MappingProxyType({row[0]: row[1] for row in cur.fetchall()})
         with self._lock:
-            self._registered = registered
+            self._roster = roster
 
     def _cursor(self):
         if self._conn is None:

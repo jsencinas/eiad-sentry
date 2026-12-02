@@ -121,7 +121,7 @@ class FakeCursor:
             raise OSError("connection refused")
         if sql.lstrip().startswith("SELECT"):  # the list of registered students
             self.db.roster_reads += 1
-            self.rows = [(m,) for m in sorted(self.db.registered)]
+            self.rows = [(m, None) for m in sorted(self.db.registered)]
             return
         found = [(sql.find(f"public.{t}"), t) for t in ("incidencias", "personas", "accesos", "estado_laboratorio")]
         table = min((i, t) for i, t in found if i >= 0)[1]  # the table written to comes first
