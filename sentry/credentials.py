@@ -57,6 +57,7 @@ class TextRead:
     text: str
     box: Box
     score: float = 1.0  # the OCR's confidence, 0-1
+    local: Box | None = None  # the box in the image the OCR read (the flat card): lines are level there
 
 
 def find_name(reads: Sequence[TextRead]) -> str | None:
@@ -66,19 +67,26 @@ def find_name(reads: Sequence[TextRead]) -> str | None:
     order, so text elsewhere (the university's name, the term, anything
     behind the card) is never taken for the name. The OCR may split a line
     in pieces; pieces at the same height are joined.
+
+    Positions are taken on the flat card (`local`) when there is one: in the
+    stream a tilted card's lines overlap and "above" is not reliable.
     """
+
+    def at(read: TextRead) -> Box:
+        return read.local if read.local is not None else read.box
+
     matricula = next((r for r in reads if find_matriculas(r.text)), None)
     if matricula is None:
         return None
-    m = matricula.box
+    m = at(matricula)
     h = m.height or 1.0
     above = [r for r in reads if r is not matricula
-             and r.box.center[1] < m.center[1] - 0.5 * h and m.y1 - r.box.y2 < 2 * h]
+             and at(r).center[1] < m.center[1] - 0.5 * h and m.y1 - at(r).y2 < 2 * h]
     if not above:
         return None
-    nearest = max(above, key=lambda r: r.box.center[1])
-    line = sorted((r for r in above if abs(r.box.center[1] - nearest.box.center[1]) < 0.5 * h),
-                  key=lambda r: r.box.x1)
+    nearest = max(above, key=lambda r: at(r).center[1])
+    line = sorted((r for r in above if abs(at(r).center[1] - at(nearest).center[1]) < 0.5 * h),
+                  key=lambda r: at(r).x1)
     words = " ".join(r.text for r in line).split()
     text = " ".join(words)
     if len(words) >= 2 and all(w.isalpha() for w in words) and not _NOT_NAME.search(text):

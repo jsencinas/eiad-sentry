@@ -127,6 +127,13 @@ def test_a_name_split_in_pieces_is_joined():
     assert find_name(reads) == "Luis Fernando Ortega Peña"
 
 
+def test_on_a_tilted_card_the_name_is_found_on_the_flat_card():
+    # In the stream the tilted lines' boxes overlap; on the flat card they are level.
+    name = TextRead("Ana Sofía Ramírez Torres", Box(30, 280, 330, 400), 0.95, local=Box(30, 300, 330, 320))
+    matricula = TextRead("A01234567", Box(40, 290, 150, 350), 0.95, local=Box(30, 325, 140, 345))
+    assert find_name([name, matricula]) == "Ana Sofía Ramírez Torres"
+
+
 def test_text_far_above_the_matricula_is_not_the_name():
     # Handwriting on a whiteboard behind the card, not the card's name line.
     reads = [line("MATS EL", 400, 100), line("A01234567", 30, 325)]

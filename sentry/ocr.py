@@ -149,7 +149,7 @@ class CredentialReader:
             image, to_frame = make_image()
             if self._on_image is not None:
                 self._on_image(image)
-            reads = [TextRead(r.text, to_frame(r.box), r.score) for r in engine(image)]
+            reads = [TextRead(r.text, to_frame(r.box), r.score, r.box) for r in engine(image)]
         except Exception as e:  # noqa: BLE001 - a bad frame or a failed fetch must not stop the reader
             self._log(f"[credential] OCR failed: {e}")
             reads = []

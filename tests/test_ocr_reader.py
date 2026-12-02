@@ -45,7 +45,7 @@ def test_results_come_with_the_people_of_that_frame():
     r, _ = reader()
     r.submit("frame", [ALICE])
     r.run_once(lambda f: [CARD])
-    assert r.results() == [([CARD], [ALICE])]
+    assert r.results() == [([TextRead(CARD.text, CARD.box, local=CARD.box)], [ALICE])]
     assert r.results() == []
 
 
@@ -70,7 +70,8 @@ def test_a_job_fetches_the_image_and_maps_its_text_back_to_the_frame():
     r.submit_job(still, [ALICE])
     r.run_once(lambda img: seen.append(img) or [TextRead("A01234567", Box(20, 20, 100, 40))])
     assert seen == ["still"]
-    assert r.results() == [([TextRead("A01234567", Box(10, 10, 50, 20))], [ALICE])]
+    # The box in the stream, and the box in the image that was read.
+    assert r.results() == [([TextRead("A01234567", Box(10, 10, 50, 20), local=Box(20, 20, 100, 40))], [ALICE])]
 
 
 def test_a_failed_fetch_does_not_stop_the_reader():
