@@ -1,6 +1,3 @@
-#include <dummy.h>
-
-
 #include <Arduino.h>
 #include <ESP32Servo.h>
 #include <LiquidCrystal.h>
@@ -24,7 +21,7 @@
 
 #define PIR       35
 #define SERVO_PIN 22
-#define AUDIO     5
+#define AUDIO     25
 #define LED_A     14
 #define LED_B     13
 
@@ -60,9 +57,12 @@ const unsigned long INTERVALO_CONSULTA = 1000;
 const uint16_t API_CONNECT_TIMEOUT_MS = 1000;
 const uint16_t API_TIMEOUT_MS = 1500;
 
-// ==================== PIR VARIABLES ====================
+// ==================== PIR & SIREN VARIABLES ====================
 
+bool lado = false;
 bool antes = false;
+unsigned long t = 0;
+const unsigned long INTERVALO_SIRENA_MS = 200;
 
 // ==================== SERVO ====================
 
@@ -75,15 +75,15 @@ unsigned long ultimoPasoServo = 0;
 
 void actualizarServo() {
 
-    if (servoPos == servoObjetivo) return;
+    // if (servoPos == servoObjetivo) return;
 
-    if (millis() - ultimoPasoServo < SERVO_PASO_MS) return;
+    // if (millis() - ultimoPasoServo < SERVO_PASO_MS) return;
 
-    ultimoPasoServo = millis();
+    // ultimoPasoServo = millis();
 
-    servoPos += (servoObjetivo > servoPos) ? 1 : -1;
+    // servoPos += (servoObjetivo > servoPos) ? 1 : -1;
 
-    servo.write(servoPos);
+    // servo.write(servoPos);
 }
 
 // ==================== LCD ====================
@@ -406,10 +406,11 @@ void consultarAlarma() {
             apiDisponible = true;
 
             Serial.printf(
-                "API | Personas: %s | Bata: %s | Modo alarma: %s\n",
+                "API | Personas: %s | Bata: %s | Modo alarma: %s | PIR: %s\n",
                 personas ? "SI" : "NO",
                 bata ? "SI" : "NO",
-                modoAlarma ? "SI" : "NO"
+                modoAlarma ? "SI" : "NO",
+                digitalRead(PIR) ? "HIGH" : "LOW"
             );
 
             if (modoAlarma) {
@@ -460,6 +461,10 @@ void setup() {
     pinMode(LED_B, OUTPUT);
     pinMode(AUDIO, OUTPUT);
 
+    digitalWrite(LED_A, LOW);
+    digitalWrite(LED_B, LOW);
+    digitalWrite(AUDIO, LOW);
+
     servo.attach(SERVO_PIN);
     servo.write(0);
 
@@ -497,6 +502,10 @@ void loop() {
 
     bool pir = digitalRead(PIR);
 
+    if (pir != antes) {
+        Serial.println(pir ? "PIR: Movimiento" : "PIR: Sin movimiento");
+    }
+
     // 4. Determine alarm state
 
     if (!apiDisponible) {
@@ -520,18 +529,34 @@ void loop() {
 
     if (alarmaActiva) {
 
-        digitalWrite(LED_A, HIGH);
-        digitalWrite(LED_B, LOW);
-
-        tone(AUDIO, 1500);
-
-        servoObjetivo = 0;
-
         if (!alarmaAnterior) {
+
             Serial.println("ALARM ACTIVATED");
+
+            t = millis();
+            lado = true;
+
+            digitalWrite(LED_A, HIGH);
+            digitalWrite(LED_B, HIGH);
+
+            tone(AUDIO, 1500);
+
+        } else if (millis() - t >= INTERVALO_SIRENA_MS) {
+
+            t = millis();
+            lado = !lado;
+
+            digitalWrite(LED_A, lado ? HIGH : LOW);
+            digitalWrite(LED_B, lado ? HIGH : LOW);
+
+            tone(AUDIO, lado ? 1500 : 1000);
         }
 
-    } else {
+        if (servoPos == servoObjetivo) {
+            servoObjetivo = (servoObjetivo == 0) ? 180 : 0;
+        }
+
+    } else if (alarmaAnterior) {
 
         digitalWrite(LED_A, LOW);
         digitalWrite(LED_B, LOW);
@@ -541,9 +566,7 @@ void loop() {
 
         servoObjetivo = 0;
 
-        if (alarmaAnterior) {
-            Serial.println("ALARM DEACTIVATED");
-        }
+        Serial.println("ALARM DEACTIVATED");
     }
 
     // 6. Move servo
