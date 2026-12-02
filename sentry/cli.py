@@ -56,8 +56,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--credential-debug",
         action="store_true",
-        help="with --credential: print the text OCR finds and save the last frame it read "
+        help="with --credential: print the text OCR finds and save the last image it read "
         "(credential_last.jpg in --save-dir), to see why a card is not recognized",
+    )
+    p.add_argument(
+        "--capture-url",
+        default="auto",
+        help="with --credential: where to get a full-resolution still of a held-up card "
+        "(default: port 81 /capture of the --source camera; 'none' reads the stream frames instead)",
     )
     p.add_argument(
         "--db",
@@ -108,13 +114,18 @@ def status_payload(results, stats_line: str, waiting=(), names=None) -> dict:
 
 
 def update_identities(
-    identities, credential_reader, smoother, results, found, frame, db, debug_dir=None
+    identities, credential_reader, smoother, results, found, frame, db,
+    debug=False, cards=(), trigger=None, still=None,
 ) -> list[int]:
-    """Feed OCR reads, report arrivals and departures; return who still has to show a credential."""
+    """Feed OCR reads, report arrivals and departures; return who still has to show a credential.
+
+    With `still` (a function card, frame -> OCR job), a still is taken once
+    `trigger` says a card is being held up; otherwise stream frames are read.
+    """
     from sentry.credentials import assign_reads, find_matriculas
 
     for reads, persons in credential_reader.results():
-        if debug_dir is not None:
+        if debug:
             texts = [r.text for r in reads]
             ids = [m for t in texts for m in find_matriculas(t)]
             print(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
@@ -128,12 +139,12 @@ def update_identities(
             db.departed(track_id)
     waiting = identities.needs_credential(results)
     if waiting and credential_reader.due():
-        credential_reader.submit(frame.copy(), found.persons)
-        if debug_dir is not None:
-            import cv2
-
-            debug_dir.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(debug_dir / "credential_last.jpg"), frame)
+        if still is None:
+            credential_reader.submit(frame.copy(), found.persons)
+        else:
+            card = trigger.update(cards)
+            if card is not None:
+                credential_reader.submit_job(still(card, frame), found.persons)
     return waiting
 
 
@@ -168,13 +179,39 @@ def run(args) -> None:
             db.incident(track_id, missing, photo.resolve() if photo else None)
         return photo
 
-    identities = credential_reader = None
+    rotation = {
+        90: cv2.ROTATE_90_CLOCKWISE,
+        180: cv2.ROTATE_180,
+        270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+    }.get(args.rotate)
+
+    identities = credential_reader = trigger = still = None
     if args.credential:
+        from sentry.card import CardTrigger
         from sentry.credentials import IdentityTracker
         from sentry.ocr import CredentialReader
+        from sentry.still import capture_url, still_job
+
+        on_image = None
+        if args.credential_debug:
+            debug_dir = args.save_dir or Path("out")
+            debug_dir.mkdir(parents=True, exist_ok=True)
+
+            def on_image(image):
+                cv2.imwrite(str(debug_dir / "credential_last.jpg"), image)
 
         identities = IdentityTracker()
-        credential_reader = CredentialReader().start()
+        credential_reader = CredentialReader(on_image=on_image).start()
+        url = capture_url(args.source) if args.capture_url == "auto" else args.capture_url
+        if url and url != "none":
+            trigger = CardTrigger()
+            log = print if args.credential_debug else None
+
+            def still(card, frame):
+                height, width = frame.shape[:2]
+                return still_job(url, card, (width, height), rotation, log=log)
+
+            print(f"[credential] Cards held up are read from full-resolution stills: {url}")
         print("[credential] Each person must show their credential before their PPE is checked")
 
     smoother = Smoother(required, window=args.window, min_samples=args.min_samples)
@@ -193,11 +230,6 @@ def run(args) -> None:
 
     print(f"[sentry] Mode: {'demo' if args.demo else 'real'} | required: {', '.join(required)}")
     reader = LatestFrameReader(args.source).start()
-    rotation = {
-        90: cv2.ROTATE_90_CLOCKWISE,
-        180: cv2.ROTATE_180,
-        270: cv2.ROTATE_90_COUNTERCLOCKWISE,
-    }.get(args.rotate)
     seq = 0
     try:
         while True:
@@ -210,15 +242,22 @@ def run(args) -> None:
                 frame = cv2.rotate(frame, rotation)  # ~1 ms; only analyzed frames are turned
 
             found = detector(frame)
+            cards = []
+            if identities is not None:
+                from sentry.card import find_cards, without_card_faces
+
+                cards = find_cards(frame)
+                if cards:  # the photo printed on a credential is not a person
+                    found.persons = without_card_faces(found.persons, cards)
             observations = assign_ppe(found.persons, found.ppe, required, rule, frame.shape[0])
             results = smoother.update(observations)
             stats.update(found.inference_ms, results)
 
             waiting: list[int] = []
             if identities is not None:
-                debug_dir = (args.save_dir or Path("out")) if args.credential_debug else None
                 waiting = update_identities(
-                    identities, credential_reader, smoother, results, found, frame, db, debug_dir
+                    identities, credential_reader, smoother, results, found, frame, db,
+                    debug=args.credential_debug, cards=cards, trigger=trigger, still=still,
                 )
             if db is not None:
                 db.live(results, unidentified=waiting)
