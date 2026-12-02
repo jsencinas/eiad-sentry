@@ -1,6 +1,13 @@
 // ESP32-CAM: MJPEG stream for the Raspberry Pi detector.
 //
 //   http://CAMERA_IP/stream   (also http://CAMERA_IP/ and http://sentry-cam.local/stream)
+//   http://CAMERA_IP:81/capture   one full-resolution (1600x1200) JPEG still
+//
+// The still is for reading the matrícula on a student's credential, which is
+// too small in the 640x480 stream. The sensor switches to 1600x1200 for one
+// frame and back, so the stream pauses for about half a second. It is served
+// on its own port: the stream keeps the port-80 server busy while the Pi
+// watches it.
 //
 // Tuned for frame rate:
 // - WiFi power saving is off: with it on, the radio sleeps between packets
@@ -59,6 +66,17 @@ static const char *STREAM_BOUNDARY = "\r\n--" PART_BOUNDARY "\r\n";
 static const char *STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
 
 static httpd_handle_t streamServer = nullptr;
+static httpd_handle_t captureServer = nullptr;
+
+// The stream and /capture take turns with the camera: /capture changes the
+// sensor's resolution, which must not happen in the middle of a stream frame.
+static SemaphoreHandle_t cameraLock = nullptr;
+static const TickType_t CAMERA_WAIT = pdMS_TO_TICKS(5000);
+static std::atomic<bool> stillWanted{false};  // the stream steps aside for a still
+static bool canCapture = false;  // full-resolution stills need PSRAM and hardware JPEG
+static const framesize_t STREAM_SIZE = FRAMESIZE_VGA;   // 640x480
+static const framesize_t CAPTURE_SIZE = FRAMESIZE_UXGA; // 1600x1200
+static const int CAPTURE_JPEG_QUALITY = 8;              // sharper text; a still can be bigger
 
 // Written by the HTTP server task, read by loop() for the stats line.
 static std::atomic<uint32_t> framesSent{0};
@@ -91,7 +109,9 @@ bool initCamera() {
 
   bool hasPsram = psramFound();
   if (hasPsram) {
-    config.frame_size = FRAMESIZE_VGA;          // 640x480
+    // Frame buffers are sized for the largest frame they will hold, so start
+    // at the still's size and switch down to the stream's size after init.
+    config.frame_size = CAPTURE_SIZE;
     config.jpeg_quality = JPEG_QUALITY;
     config.fb_count = 2;                        // capture the next frame while sending this one
     config.fb_location = CAMERA_FB_IN_PSRAM;
@@ -121,6 +141,10 @@ bool initCamera() {
   }
 
   sensor_t *s = esp_camera_sensor_get();
+  if (s && hasPsram && config.pixel_format == PIXFORMAT_JPEG) {
+    s->set_framesize(s, STREAM_SIZE);
+    canCapture = true;
+  }
   if (s) {
     camera_sensor_info_t *info = esp_camera_sensor_get_info(&s->id);
     if (info) {
@@ -220,8 +244,17 @@ static esp_err_t streamHandler(httpd_req_t *req) {
   char part[96];
 
   while (true) {
+    // Both server tasks have the same priority: without this, the stream
+    // would take the lock again right after releasing it, every frame.
+    while (stillWanted) vTaskDelay(pdMS_TO_TICKS(10));
+    if (xSemaphoreTake(cameraLock, CAMERA_WAIT) != pdTRUE) {
+      Serial.println("Camera busy for too long");
+      res = ESP_FAIL;
+      break;
+    }
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) {
+      xSemaphoreGive(cameraLock);
       Serial.println("Camera capture failed");
       captureFailures++;
       res = ESP_FAIL;
@@ -236,6 +269,7 @@ static esp_err_t streamHandler(httpd_req_t *req) {
       converted = frame2jpg(fb, SOFT_JPEG_QUALITY, &jpg, &len);
       esp_camera_fb_return(fb);  // free the buffer now so the next capture can start
       fb = nullptr;
+      xSemaphoreGive(cameraLock);
       if (!converted) {
         Serial.println("Software JPEG failed");
         res = ESP_FAIL;
@@ -256,6 +290,7 @@ static esp_err_t streamHandler(httpd_req_t *req) {
 
     if (fb) {
       esp_camera_fb_return(fb);
+      xSemaphoreGive(cameraLock);
     } else if (converted) {
       free(jpg);
     }
@@ -268,6 +303,85 @@ static esp_err_t streamHandler(httpd_req_t *req) {
   clientStreaming = false;
   Serial.println("Stream client disconnected");
   return res;
+}
+
+// Drops frames the camera already captured, so the next one has the new settings.
+static void flushFrames(int count) {
+  for (int i = 0; i < count; i++) {
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) esp_camera_fb_return(fb);
+  }
+}
+
+// One 1600x1200 JPEG. The frame is copied out so the sensor can go back to
+// the stream's size before the (slower) send over WiFi.
+static esp_err_t captureHandler(httpd_req_t *req) {
+  if (!canCapture) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Full-resolution stills need PSRAM and a JPEG sensor");
+    return ESP_FAIL;
+  }
+  stillWanted = true;
+  if (xSemaphoreTake(cameraLock, CAMERA_WAIT) != pdTRUE) {
+    stillWanted = false;
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Camera busy");
+    return ESP_FAIL;
+  }
+  uint32_t start = millis();
+  sensor_t *s = esp_camera_sensor_get();
+  s->set_framesize(s, CAPTURE_SIZE);
+  s->set_quality(s, CAPTURE_JPEG_QUALITY);
+  flushFrames(2);  // frames already in the buffers are still at the old size
+
+  camera_fb_t *fb = esp_camera_fb_get();
+  uint8_t *copy = nullptr;
+  size_t len = 0;
+  uint16_t width = 0, height = 0;
+  if (fb) {
+    width = fb->width;
+    height = fb->height;
+    len = fb->len;
+    copy = (uint8_t *)ps_malloc(len);
+    if (copy) memcpy(copy, fb->buf, len);
+    esp_camera_fb_return(fb);
+  }
+
+  s->set_framesize(s, STREAM_SIZE);
+  s->set_quality(s, JPEG_QUALITY);
+  flushFrames(2);
+  xSemaphoreGive(cameraLock);
+  stillWanted = false;
+
+  if (!copy) {
+    Serial.println(fb ? "No memory for the still" : "Still capture failed");
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Still capture failed");
+    return ESP_FAIL;
+  }
+  Serial.printf("Still %ux%u, %u KB, camera paused %u ms\n", width, height, (unsigned)(len / 1024),
+                (unsigned)(millis() - start));
+  httpd_resp_set_type(req, "image/jpeg");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  esp_err_t res = httpd_resp_send(req, (const char *)copy, len);
+  free(copy);
+  return res;
+}
+
+void startCaptureServer() {
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = 81;
+  config.ctrl_port = config.ctrl_port + 1;  // each server needs its own control port
+  config.send_wait_timeout = 5;
+  config.recv_wait_timeout = 5;
+  config.lru_purge_enable = true;
+  if (httpd_start(&captureServer, &config) != ESP_OK) {
+    Serial.println("Still server failed to start: /capture is off");
+    return;
+  }
+  httpd_uri_t capture = {};
+  capture.method = HTTP_GET;
+  capture.handler = captureHandler;
+  capture.uri = "/capture";
+  httpd_register_uri_handler(captureServer, &capture);
+  Serial.printf("Still: http://%s:81/capture\n", WiFi.localIP().toString().c_str());
 }
 
 void startStreamServer() {
@@ -302,6 +416,7 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\nStarting the ESP32-CAM");
 
+  cameraLock = xSemaphoreCreateMutex();
   if (!initCamera()) {
     Serial.println("Check the camera ribbon and that PSRAM is enabled. Restarting in 5 s");
     delay(5000);
@@ -310,6 +425,7 @@ void setup() {
   WiFi.onEvent(logDisconnect, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);  // say why a login fails
   connectWiFi();
   startStreamServer();
+  startCaptureServer();
 }
 
 void loop() {
