@@ -27,13 +27,13 @@ def person(track_id, x1, x2):
     return Person(track_id, Box(x1, 0, x2, 400))
 
 
-def card_at(x, text="A01234567"):
-    return TextRead(text, Box(x - 20, 100, x + 20, 120))
+def card_at(x, text="A01234567", score=0.95):
+    return TextRead(text, Box(x - 20, 100, x + 20, 120), score)
 
 
 def test_card_goes_to_the_person_holding_it():
     persons = [person(1, 0, 200), person(2, 250, 450)]
-    assert assign_reads([card_at(300)], persons) == {2: ["A01234567"]}
+    assert assign_reads([card_at(300)], persons) == {2: [("A01234567", 0.95)]}
 
 
 def test_card_between_two_people_is_ignored():
@@ -42,7 +42,7 @@ def test_card_between_two_people_is_ignored():
 
 
 def test_with_one_person_any_card_is_theirs():
-    assert assign_reads([card_at(500)], [person(7, 0, 200)]) == {7: ["A01234567"]}
+    assert assign_reads([card_at(500)], [person(7, 0, 200)]) == {7: [("A01234567", 0.95)]}
 
 
 def test_text_without_a_matricula_is_ignored():
@@ -57,74 +57,95 @@ class Clock:
         return self.t
 
 
-def test_one_read_identifies_the_person_by_default():
+SURE, UNSURE = 0.95, 0.8
+
+
+def test_a_sure_read_identifies_the_person_at_once():
     ids = IdentityTracker(clock=Clock())
-    assert ids.add_reads({1: ["A01234567"]}) == {1: "A01234567"}
+    assert ids.add_reads({1: [("A01234567", SURE)]}) == {1: "A01234567"}
     assert ids.needs_credential([1, 2]) == [2]
 
 
-def test_with_two_reads_required_one_is_not_enough():
-    ids = IdentityTracker(confirm_reads=2, clock=Clock())
-    assert ids.add_reads({1: ["A01234567"]}) == {}
+def test_one_unsure_read_is_not_enough():
+    ids = IdentityTracker(clock=Clock())
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {}
     assert ids.needs_credential([1]) == [1]
 
 
-def test_two_matching_reads_identify_the_person():
+def test_two_matching_unsure_reads_identify_the_person():
     clock = Clock()
-    ids = IdentityTracker(confirm_reads=2, clock=clock)
-    ids.add_reads({1: ["A01234567"]})
+    ids = IdentityTracker(clock=clock)
+    ids.add_reads({1: [("A01234567", UNSURE)]})
     clock.t = 1.0
-    assert ids.add_reads({1: ["A01234567"]}) == {1: "A01234567"}
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
     assert ids.needs_credential([1, 2]) == [2]
 
 
 def test_a_misread_does_not_count_towards_another_id():
     clock = Clock()
-    ids = IdentityTracker(confirm_reads=2, clock=clock)
-    ids.add_reads({1: ["A01234567"]})
+    ids = IdentityTracker(clock=clock)
+    ids.add_reads({1: [("A01234567", UNSURE)]})
     clock.t = 1.0
-    assert ids.add_reads({1: ["A01234561"]}) == {}
+    assert ids.add_reads({1: [("A01234561", UNSURE)]}) == {}
 
 
 def test_reads_too_far_apart_do_not_confirm():
     clock = Clock()
-    ids = IdentityTracker(confirm_reads=2, window=10.0, clock=clock)
-    ids.add_reads({1: ["A01234567"]})
+    ids = IdentityTracker(window=10.0, clock=clock)
+    ids.add_reads({1: [("A01234567", UNSURE)]})
     clock.t = 15.0
-    assert ids.add_reads({1: ["A01234567"]}) == {}
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {}
 
 
 def test_people_who_leave_are_reported_once():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
-    ids.add_reads({1: ["A01234567"], 2: ["A07654321"]})
-    ids.add_reads({1: ["A01234567"], 2: ["A07654321"]})
+    ids.add_reads({1: [("A01234567", SURE)], 2: [("A07654321", SURE)]})
     assert ids.forget_missing([2]) == {1: "A01234567"}
     assert ids.forget_missing([2]) == {}
     assert ids.identities == {2: "A07654321"}
 
 
-def test_the_name_is_found_among_the_card_lines():
-    # Laid out like real reads from the camera, OCR mistakes included (made-up students).
-    card = ["Tecnologice", "de Monterrey", "Ana Sofía Ramírez Torres", "A01234567", "CAM CARA"]
-    assert find_name(card) == "Ana Sofía Ramírez Torres"
-    card = ["Tecnológico", "de Monterrey", "Luis Fernando Ortega Peña", "A07654321", "CAMPUS GUADALAIARA"]
-    assert find_name(card) == "Luis Fernando Ortega Peña"
+def line(text, x, y, height=20):
+    return TextRead(text, Box(x, y, x + 12 * len(text), y + height))
 
 
-def test_names_that_contain_a_card_word_are_kept():
-    assert find_name(["Santiago Camarena Díaz", "Ago-Dic 2026"]) == "Santiago Camarena Díaz"
+def card(*names_and_more):
+    """A Tec card's lines as the OCR places them (made-up students)."""
+    university = [line("Tecnologice", 60, 40), line("de Monterrey", 60, 70)]
+    return university + list(names_and_more)
 
 
-def test_no_name_without_a_name_line():
-    assert find_name(["G"]) is None
-    assert find_name(["Ago-Dl= 2626", "CAMPUS CUADALAIARA", "de Monterrey"]) is None
+def test_the_name_is_the_line_above_the_matricula():
+    reads = card(line("Ana Sofía Ramírez Torres", 30, 300), line("A01234567", 30, 325),
+                 line("CAMPUS GUADALAIARA", 30, 350), line("Ago-Dic 2026", 30, 380))
+    assert find_name(reads) == "Ana Sofía Ramírez Torres"
+
+
+def test_a_name_split_in_pieces_is_joined():
+    reads = card(line("Luis Fernando Ortega", 30, 300), line("Peña", 300, 302), line("A07654321", 30, 325))
+    assert find_name(reads) == "Luis Fernando Ortega Peña"
+
+
+def test_text_far_above_the_matricula_is_not_the_name():
+    # Handwriting on a whiteboard behind the card, not the card's name line.
+    reads = [line("MATS EL", 400, 100), line("A01234567", 30, 325)]
+    assert find_name(reads) is None
+
+
+def test_no_name_without_a_matricula():
+    assert find_name(card(line("Ana Sofía Ramírez Torres", 30, 300))) is None
+
+
+def test_the_line_above_must_look_like_a_name():
+    assert find_name([line("CAMPUS GUADALAIARA", 30, 300), line("A01234567", 30, 325)]) is None
+    assert find_name([line("Ago-Dic 2026", 30, 300), line("A01234567", 30, 325)]) is None
 
 
 def lost_and_found(clock, gap, new_box):
     """Student #1 is identified, the tracker loses them, and #2 appears `gap` seconds later."""
     ids = IdentityTracker(grace=10.0, clock=clock)
-    ids.add_reads({1: ["A01234567"]})
+    ids.add_reads({1: [("A01234567", SURE)]})
     ids.rejoin([Person(1, Box(100, 0, 300, 600))])
     clock.t = gap
     return ids, ids.rejoin([Person(2, new_box)])
@@ -150,7 +171,7 @@ def test_after_the_grace_period_a_new_track_needs_the_credential():
 def test_an_identified_student_still_in_view_is_not_handed_over():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
-    ids.add_reads({1: ["A01234567"]})
+    ids.add_reads({1: [("A01234567", SURE)]})
     alice, bob = Person(1, Box(100, 0, 300, 600)), Person(2, Box(150, 0, 350, 600))
     assert ids.rejoin([alice, bob]) == {}
     assert ids.needs_credential([1, 2]) == [2]

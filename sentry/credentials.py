@@ -4,16 +4,17 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
 
 - `find_matriculas`: pick student IDs (A0 + 7 digits, or L0 + 7 digits) out
   of OCR text, fixing the usual OCR confusions (O/0, I/1, S/5, B/8...).
-- `find_name`: the student's name among the card's texts.
+- `find_name`: the student's name, the line just above the matrícula.
 - `assign_reads`: give each read to the person holding the card (the text's
   center inside their box), or to the only person in view.
 - `IdentityTracker`: one state per tracked person. A matrícula is accepted
-  after `confirm_reads` matching reads within `window` seconds. One read is
-  enough by default: in tests on the camera, a still either read the whole
-  card or no matrícula at all, never a wrong one, and only about 2 stills in
-  5 were readable. It also reports who left the frame, and gives a student
-  their identity back when the tracker loses them for a moment and starts
-  a new track where they were (`rejoin`).
+  after `confirm_reads` matching reads within `window` seconds, or at once
+  if the OCR is sure of it (score >= `sure_score`). On the camera, correct
+  matrículas scored 0.91-0.92 and garbled lines 0.57-0.84, and one blurred
+  still gave a wrong matrícula: a single unsure read must not identify
+  anyone. It also reports who left the frame, and gives a student their
+  identity back when the tracker loses them for a moment and starts a new
+  track where they were (`rejoin`).
 """
 
 from __future__ import annotations
@@ -49,35 +50,49 @@ _NOT_NAME = re.compile(
 )
 
 
-def find_name(texts: Iterable[str]) -> str | None:
-    """The student's name on a credential: the longest line of two or more words, letters only.
-
-    The other lines on a Tec card are the university, the campus, the term
-    ("Ago-Dic 2026") and the matrícula, which are left out.
-    """
-    names = []
-    for text in texts:
-        words = text.split()
-        if len(words) >= 2 and all(w.isalpha() for w in words) and not _NOT_NAME.search(text):
-            names.append(" ".join(words))
-    return max(names, key=len, default=None)
-
-
 @dataclass(frozen=True)
 class TextRead:
     """One piece of text from the OCR, with its box in frame coordinates."""
 
     text: str
     box: Box
+    score: float = 1.0  # the OCR's confidence, 0-1
 
 
-def assign_reads(reads: Iterable[TextRead], persons: Sequence[Person]) -> dict[int, list[str]]:
-    """Matrículas per track ID: the card's center must be inside the person's box.
+def find_name(reads: Sequence[TextRead]) -> str | None:
+    """The student's name: the line right above the matrícula, letters only, two words or more.
+
+    On a Tec credential the name, matrícula and campus are printed in that
+    order, so text elsewhere (the university's name, the term, anything
+    behind the card) is never taken for the name. The OCR may split a line
+    in pieces; pieces at the same height are joined.
+    """
+    matricula = next((r for r in reads if find_matriculas(r.text)), None)
+    if matricula is None:
+        return None
+    m = matricula.box
+    h = m.height or 1.0
+    above = [r for r in reads if r is not matricula
+             and r.box.center[1] < m.center[1] - 0.5 * h and m.y1 - r.box.y2 < 2 * h]
+    if not above:
+        return None
+    nearest = max(above, key=lambda r: r.box.center[1])
+    line = sorted((r for r in above if abs(r.box.center[1] - nearest.box.center[1]) < 0.5 * h),
+                  key=lambda r: r.box.x1)
+    words = " ".join(r.text for r in line).split()
+    text = " ".join(words)
+    if len(words) >= 2 and all(w.isalpha() for w in words) and not _NOT_NAME.search(text):
+        return text
+    return None
+
+
+def assign_reads(reads: Iterable[TextRead], persons: Sequence[Person]) -> dict[int, list[tuple[str, float]]]:
+    """(matrícula, OCR score) per track ID: the card's center must be inside the person's box.
 
     With a single person in view, any matrícula read is theirs (the card is
     often held in front of the body, partly outside the box).
     """
-    out: dict[int, list[str]] = {}
+    out: dict[int, list[tuple[str, float]]] = {}
     for read in reads:
         ids = find_matriculas(read.text)
         if not ids:
@@ -87,7 +102,7 @@ def assign_reads(reads: Iterable[TextRead], persons: Sequence[Person]) -> dict[i
         if len(holders) != 1 and len(persons) == 1:
             holders = list(persons)
         if len(holders) == 1:
-            out.setdefault(holders[0].track_id, []).extend(ids)
+            out.setdefault(holders[0].track_id, []).extend((m, read.score) for m in ids)
     return out
 
 
@@ -100,7 +115,8 @@ class _Candidate:
 class IdentityTracker:
     """Who is who: unidentified people wait for a confirmed matrícula."""
 
-    confirm_reads: int = 1
+    confirm_reads: int = 2
+    sure_score: float = 0.9  # a read this confident is enough on its own
     window: float = 10.0
     grace: float = 10.0  # seconds a lost student can come back as a new track
     reach: float = 1.0  # how far (in their box widths) from where they were last seen
@@ -148,8 +164,8 @@ class IdentityTracker:
     def needs_credential(self, track_ids: Iterable[int]) -> list[int]:
         return [t for t in track_ids if t not in self.identities]
 
-    def add_reads(self, reads: Mapping[int, Sequence[str]]) -> dict[int, str]:
-        """Feed OCR reads per track; return the identities confirmed just now."""
+    def add_reads(self, reads: Mapping[int, Sequence[tuple[str, float]]]) -> dict[int, str]:
+        """Feed (matrícula, OCR score) reads per track; return the identities confirmed just now."""
         now = self.clock()
         confirmed = {}
         for track_id, ids in reads.items():
@@ -157,9 +173,11 @@ class IdentityTracker:
                 continue
             cand = self._pending.setdefault(track_id, _Candidate())
             cand.reads = [(m, t) for m, t in cand.reads if now - t <= self.window]
-            cand.reads.extend((m, now) for m in ids)
-            for matricula in dict.fromkeys(m for m, _ in cand.reads):
-                if sum(1 for m, _ in cand.reads if m == matricula) >= self.confirm_reads:
+            cand.reads.extend((m, now) for m, _ in ids)
+            sure = [m for m, score in ids if score >= self.sure_score]
+            for matricula in dict.fromkeys(sure + [m for m, _ in cand.reads]):
+                count = sum(1 for m, _ in cand.reads if m == matricula)
+                if matricula in sure or count >= self.confirm_reads:
                     self.identities[track_id] = matricula
                     self._pending.pop(track_id, None)
                     confirmed[track_id] = matricula

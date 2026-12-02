@@ -68,10 +68,11 @@ def rapidocr_engine() -> Engine:
         if out.boxes is None or out.txts is None:
             return []
         reads = []
-        for quad, text in zip(out.boxes, out.txts):
+        scores = out.scores if out.scores is not None else [1.0] * len(out.txts)
+        for quad, text, score in zip(out.boxes, out.txts, scores):
             xs = [float(p[0]) for p in quad]
             ys = [float(p[1]) for p in quad]
-            reads.append(TextRead(str(text), Box(min(xs), min(ys), max(xs), max(ys))))
+            reads.append(TextRead(str(text), Box(min(xs), min(ys), max(xs), max(ys)), float(score)))
         return reads
 
     return read
@@ -148,7 +149,7 @@ class CredentialReader:
             image, to_frame = make_image()
             if self._on_image is not None:
                 self._on_image(image)
-            reads = [TextRead(r.text, to_frame(r.box)) for r in engine(image)]
+            reads = [TextRead(r.text, to_frame(r.box), r.score) for r in engine(image)]
         except Exception as e:  # noqa: BLE001 - a bad frame or a failed fetch must not stop the reader
             self._log(f"[credential] OCR failed: {e}")
             reads = []

@@ -127,11 +127,11 @@ def update_identities(
     from sentry.credentials import assign_reads, find_matriculas, find_name
 
     for reads, persons in credential_reader.results():
-        texts = [r.text for r in reads]
         if debug:
-            ids = [m for t in texts for m in find_matriculas(t)]
+            ids = [f"{m} ({r.score:.2f})" for r in reads for m in find_matriculas(r.text)]
+            texts = [f"{r.text} ({r.score:.2f})" for r in reads]
             print(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
-        name = find_name(texts)
+        name = find_name(reads)
         for track_id, matricula in identities.add_reads(assign_reads(reads, persons)).items():
             print(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else ""))
             if db is not None:
