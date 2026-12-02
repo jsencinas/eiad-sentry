@@ -80,6 +80,10 @@ body[data-state="off"]{--frame:#4B5753}
 .missing b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
 .missing li.bad,.missing li.bad b{color:var(--hazard)}
 .signal{font-size:14px;color:var(--muted)}
+.read{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:#163D2E;border-left:4px solid var(--safe)}
+.read[hidden]{display:none}
+.read strong{font-weight:700;font-size:17px}
+.read span{color:#BFE3D2;font-variant-numeric:tabular-nums}
 .signal.lost{color:var(--stop)}
 td a{color:var(--ink);text-underline-offset:3px}
 td.bad{color:var(--hazard)}
@@ -165,6 +169,10 @@ tr:first-child td{border-top:0}
           <li id="noCoatRow">Sin bata <b id="noCoat">0</b></li>
           <li id="noIdRow">Sin credencial <b id="noId">0</b></li>
         </ul>
+        <div class="read" id="cardRead" role="status" hidden>
+          <strong>Ya puede retirar su credencial</strong>
+          <span id="cardReadId"></span>
+        </div>
         <span class="signal" id="signal" role="status"></span>
       </div>
       <div class="block">
@@ -331,6 +339,10 @@ async function cargarDeteccion() {
     $("noCoatRow").classList.toggle("bad", !sinSenal && d.sin_bata > 0);
     $("noId").textContent = sinSenal ? "–" : (d.sin_credencial ?? 0);
     $("noIdRow").classList.toggle("bad", !sinSenal && d.sin_credencial > 0);
+
+    const leida = !sinSenal && d.credencial_leida;
+    $("cardRead").hidden = !leida;
+    $("cardReadId").textContent = leida ? "Credencial leída: " + d.credencial_leida : "";
 
     const s = $("signal");
     s.classList.toggle("lost", sinSenal);

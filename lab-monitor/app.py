@@ -117,15 +117,33 @@ def actualizar_estado_laboratorio():
 
 # --- Detector data (written by ppe_detector.py --db) --------------------------
 
+# How long the dashboard says "you can put your credential away" after a read.
+CREDENCIAL_LEIDA_SEGUNDOS = 10
+
+
 @app.get("/api/deteccion")
 def deteccion():
-    """Live state from the camera: people in view and what they lack."""
-    return jsonify(consulta("""
+    """Live state from the camera: people in view and what they lack.
+
+    `credencial_leida` is the matrícula of a credential read in the last
+    few seconds (the detector opened that student's entry), or null.
+    """
+    estado = consulta("""
         SELECT cantidad_personas, sin_lentes, sin_bata, sin_credencial, proteccion,
                deteccion_estado, ultima_deteccion
         FROM public.estado_laboratorio
         WHERE id = 1
-    """, uno=True))
+    """, uno=True)
+    leida = consulta("""
+        SELECT p.matricula FROM public.accesos a
+        JOIN public.personas p ON p.id = a.persona_id
+        WHERE a.entrada > now() - make_interval(secs => %s)
+        ORDER BY a.entrada DESC
+        LIMIT 1
+    """, (CREDENCIAL_LEIDA_SEGUNDOS,), uno=True)
+    if estado is not None:
+        estado["credencial_leida"] = leida["matricula"] if leida else None
+    return jsonify(estado)
 
 
 @app.get("/api/incidencias")
