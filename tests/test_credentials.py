@@ -85,10 +85,31 @@ def test_a_misread_does_not_count_towards_another_id():
 
 def test_reads_too_far_apart_do_not_confirm():
     clock = Clock()
-    ids = IdentityTracker(window=10.0, clock=clock)
+    ids = IdentityTracker(clock=clock)
     ids.add_reads({1: [("A01234567", UNSURE)]})
-    clock.t = 15.0
+    clock.t = 61.0
     assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {}
+
+
+def test_reads_about_40_s_apart_confirm():
+    # On the camera, the two exact reads of a card held up came 41 s apart.
+    clock = Clock()
+    ids = IdentityTracker(clock=clock)
+    ids.add_reads({1: [("A01234567", UNSURE)]})
+    clock.t = 41.0
+    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {1: "A01234567"}
+
+
+def test_the_right_reading_wins_over_scattered_misreads():
+    # The reads of one card held up for a minute, OCR misreads included.
+    clock = Clock()
+    ids = IdentityTracker(clock=clock)
+    reads = ["A01234568", "A01234767", "A01234567", "A01284568", "A01234567"]
+    confirmed = {}
+    for t, m in enumerate(reads):
+        clock.t = 10.0 * t
+        confirmed |= ids.add_reads({1: [(m, UNSURE)]})
+    assert confirmed == {1: "A01234567"}
 
 
 def identify(ids, reads):
