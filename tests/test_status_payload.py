@@ -18,3 +18,8 @@ def test_waiting_people_are_reported_without_a_ppe_verdict():
 def test_credential_check_is_off_by_default():
     assert build_parser().parse_args(["--source", "0"]).credential is False
     assert build_parser().parse_args(["--source", "0", "--credential"]).credential is True
+
+
+def test_the_status_says_when_a_credential_card_is_in_view():
+    assert status_payload({}, "")["card_seen"] is False
+    assert status_payload({}, "", card_seen=True)["card_seen"] is True
