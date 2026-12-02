@@ -1,7 +1,7 @@
 import pytest
 
 from sentry.association import Box, Person
-from sentry.credentials import IdentityTracker, TextRead, assign_reads, find_matriculas
+from sentry.credentials import IdentityTracker, TextRead, assign_reads, find_matriculas, find_name
 
 
 @pytest.mark.parametrize(
@@ -102,3 +102,20 @@ def test_people_who_leave_are_reported_once():
     assert ids.forget_missing([2]) == {1: "A01234567"}
     assert ids.forget_missing([2]) == {}
     assert ids.identities == {2: "A07654321"}
+
+
+def test_the_name_is_found_among_the_card_lines():
+    # Laid out like real reads from the camera, OCR mistakes included (made-up students).
+    card = ["Tecnologice", "de Monterrey", "Ana Sofía Ramírez Torres", "A01234567", "CAM CARA"]
+    assert find_name(card) == "Ana Sofía Ramírez Torres"
+    card = ["Tecnológico", "de Monterrey", "Luis Fernando Ortega Peña", "A07654321", "CAMPUS GUADALAIARA"]
+    assert find_name(card) == "Luis Fernando Ortega Peña"
+
+
+def test_names_that_contain_a_card_word_are_kept():
+    assert find_name(["Santiago Camarena Díaz", "Ago-Dic 2026"]) == "Santiago Camarena Díaz"
+
+
+def test_no_name_without_a_name_line():
+    assert find_name(["G"]) is None
+    assert find_name(["Ago-Dl= 2626", "CAMPUS CUADALAIARA", "de Monterrey"]) is None

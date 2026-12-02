@@ -254,6 +254,13 @@ def test_identified_student_gets_an_entry_and_their_incidents():
     assert ("incidencias", (9, False, True, None, None)) in db.writes
 
 
+def test_the_name_read_from_the_card_is_saved():
+    writer, db, _, _ = make_writer(credentials=True)
+    writer.identified(5, "A01234567", "Ana López Ruiz")
+    writer.step()
+    assert db.writes[0] == ("personas", ("Ana López Ruiz", "A01234567"))
+
+
 def test_leaving_the_frame_closes_the_entry():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")

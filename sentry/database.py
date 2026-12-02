@@ -35,7 +35,9 @@ INSERT_INCIDENT = """
 # Credential check (migration 005): students by matrícula and their entries.
 UPSERT_PERSONA = """
     INSERT INTO public.personas (nombre, matricula) VALUES (%s, %s)
-    ON CONFLICT (matricula) DO UPDATE SET matricula = EXCLUDED.matricula
+    ON CONFLICT (matricula) DO UPDATE SET nombre = CASE
+        -- the name only replaces the placeholder (the matrícula), never an edited one
+        WHEN personas.nombre = personas.matricula THEN EXCLUDED.nombre ELSE personas.nombre END
     RETURNING id
 """
 OPEN_ACCESO = "INSERT INTO public.accesos (persona_id) VALUES (%s) RETURNING id"
@@ -214,9 +216,9 @@ class DatabaseWriter:
         if params is not None:
             self._queue(("incident", track_id, params))
 
-    def identified(self, track_id: int, matricula: str) -> None:
+    def identified(self, track_id: int, matricula: str, name: str | None = None) -> None:
         """A student showed their credential: record the person and their entry."""
-        self._queue(("identified", track_id, matricula))
+        self._queue(("identified", track_id, (matricula, name)))
 
     def departed(self, track_id: int) -> None:
         """An identified student left the frame: close their entry."""
@@ -300,8 +302,9 @@ class DatabaseWriter:
                 persona_id = self._accesos.get(track_id, (None, None))[0]
                 cur.execute(INSERT_INCIDENT, data + (persona_id,))
             elif kind == "identified":
-                # New students get their matrícula as name until someone edits it.
-                cur.execute(UPSERT_PERSONA, (data, data))
+                matricula, name = data
+                # Without a name read from the card, the matrícula stands in for it.
+                cur.execute(UPSERT_PERSONA, (name or matricula, matricula))
                 persona_id = cur.fetchone()[0]
                 cur.execute(OPEN_ACCESO, (persona_id,))
                 self._accesos[track_id] = (persona_id, cur.fetchone()[0])

@@ -124,17 +124,18 @@ def update_identities(
     With `still` (a function card, frame -> OCR job), a still is taken once
     `trigger` says a card is being held up; otherwise stream frames are read.
     """
-    from sentry.credentials import assign_reads, find_matriculas
+    from sentry.credentials import assign_reads, find_matriculas, find_name
 
     for reads, persons in credential_reader.results():
+        texts = [r.text for r in reads]
         if debug:
-            texts = [r.text for r in reads]
             ids = [m for t in texts for m in find_matriculas(t)]
             print(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
+        name = find_name(texts)
         for track_id, matricula in identities.add_reads(assign_reads(reads, persons)).items():
-            print(f"[credential] #{track_id} identified as {matricula}")
+            print(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else ""))
             if db is not None:
-                db.identified(track_id, matricula)
+                db.identified(track_id, matricula, name)
     for track_id, matricula in identities.forget_missing(smoother.tracked_ids).items():
         print(f"[credential] #{track_id} ({matricula}) left")
         if db is not None:

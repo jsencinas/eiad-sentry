@@ -4,6 +4,7 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
 
 - `find_matriculas`: pick student IDs (A0 + 7 digits, or L0 + 7 digits) out
   of OCR text, fixing the usual OCR confusions (O/0, I/1, S/5, B/8...).
+- `find_name`: the student's name among the card's texts.
 - `assign_reads`: give each read to the person holding the card (the text's
   center inside their box), or to the only person in view.
 - `IdentityTracker`: one state per tracked person. A matrícula is accepted
@@ -37,6 +38,27 @@ def find_matriculas(text: str) -> list[str]:
         if candidate[1] == "0" and candidate[2:].isdigit():
             found.append(candidate)
     return found
+
+
+# Card lines that are not the student's name: the university, campus, term.
+_NOT_NAME = re.compile(
+    r"\b(tecnol\w*|monterrey|campus|cam|cara|guadal\w*|ene|ago|dic|vigencia|estudiante|alumno)\b",
+    re.IGNORECASE,
+)
+
+
+def find_name(texts: Iterable[str]) -> str | None:
+    """The student's name on a credential: the longest line of two or more words, letters only.
+
+    The other lines on a Tec card are the university, the campus, the term
+    ("Ago-Dic 2026") and the matrícula, which are left out.
+    """
+    names = []
+    for text in texts:
+        words = text.split()
+        if len(words) >= 2 and all(w.isalpha() for w in words) and not _NOT_NAME.search(text):
+            names.append(" ".join(words))
+    return max(names, key=len, default=None)
 
 
 @dataclass(frozen=True)
