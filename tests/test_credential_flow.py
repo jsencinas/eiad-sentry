@@ -68,3 +68,9 @@ def test_no_still_and_no_frame_until_the_card_is_held_still():
     reader = FakeReader()
     step(reader, Trigger(fire=False), still=lambda card, frame: "job", cards=[CARD])
     assert reader.jobs == [] and reader.frames == []
+
+
+def test_no_still_while_the_card_is_too_close_to_focus():
+    reader = FakeReader()
+    step(reader, Trigger(fire=True), still=lambda card, frame: "job", cards=[Box(20, 100, 460, 300)])
+    assert reader.jobs == []

@@ -95,3 +95,10 @@ def test_the_photo_on_a_card_is_not_a_person():
 def test_people_are_kept_without_cards():
     people = [Person(1, Box(0, 0, 300, 600))]
     assert without_card_faces(people, []) == people
+
+
+def test_a_card_filling_most_of_the_frame_is_too_close():
+    from sentry.card import too_close
+
+    assert not too_close(Box(100, 100, 290, 220), 480)  # 40 % of the width: readable
+    assert too_close(Box(60, 100, 420, 330), 480)  # 75 %: out of focus
