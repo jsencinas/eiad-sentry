@@ -23,3 +23,11 @@ def test_credential_check_is_off_by_default():
 def test_the_status_says_when_a_credential_card_is_in_view():
     assert status_payload({}, "")["card_seen"] is False
     assert status_payload({}, "", card_seen=True)["card_seen"] is True
+
+
+def test_the_card_message_tells_the_person_what_to_do():
+    from sentry.output import CARD_READ_TEXT, CARD_TEXT, CARD_TOO_CLOSE_TEXT, card_text
+
+    assert card_text(too_close=False, read=False) == CARD_TEXT
+    assert card_text(too_close=True, read=False) == CARD_TOO_CLOSE_TEXT
+    assert card_text(too_close=True, read=True) == CARD_READ_TEXT
