@@ -57,15 +57,21 @@ class Clock:
         return self.t
 
 
-def test_one_read_is_not_enough():
+def test_one_read_identifies_the_person_by_default():
     ids = IdentityTracker(clock=Clock())
+    assert ids.add_reads({1: ["A01234567"]}) == {1: "A01234567"}
+    assert ids.needs_credential([1, 2]) == [2]
+
+
+def test_with_two_reads_required_one_is_not_enough():
+    ids = IdentityTracker(confirm_reads=2, clock=Clock())
     assert ids.add_reads({1: ["A01234567"]}) == {}
     assert ids.needs_credential([1]) == [1]
 
 
 def test_two_matching_reads_identify_the_person():
     clock = Clock()
-    ids = IdentityTracker(clock=clock)
+    ids = IdentityTracker(confirm_reads=2, clock=clock)
     ids.add_reads({1: ["A01234567"]})
     clock.t = 1.0
     assert ids.add_reads({1: ["A01234567"]}) == {1: "A01234567"}
@@ -74,7 +80,7 @@ def test_two_matching_reads_identify_the_person():
 
 def test_a_misread_does_not_count_towards_another_id():
     clock = Clock()
-    ids = IdentityTracker(clock=clock)
+    ids = IdentityTracker(confirm_reads=2, clock=clock)
     ids.add_reads({1: ["A01234567"]})
     clock.t = 1.0
     assert ids.add_reads({1: ["A01234561"]}) == {}
@@ -82,7 +88,7 @@ def test_a_misread_does_not_count_towards_another_id():
 
 def test_reads_too_far_apart_do_not_confirm():
     clock = Clock()
-    ids = IdentityTracker(window=10.0, clock=clock)
+    ids = IdentityTracker(confirm_reads=2, window=10.0, clock=clock)
     ids.add_reads({1: ["A01234567"]})
     clock.t = 15.0
     assert ids.add_reads({1: ["A01234567"]}) == {}

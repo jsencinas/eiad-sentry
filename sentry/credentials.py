@@ -7,8 +7,10 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
 - `assign_reads`: give each read to the person holding the card (the text's
   center inside their box), or to the only person in view.
 - `IdentityTracker`: one state per tracked person. A matrícula is accepted
-  after `confirm_reads` matching reads within `window` seconds, so a single
-  OCR misread never identifies anyone. It also reports who left the frame.
+  after `confirm_reads` matching reads within `window` seconds. One read is
+  enough by default: in tests on the camera, a still either read the whole
+  card or no matrícula at all, never a wrong one, and only about 2 stills in
+  5 were readable. It also reports who left the frame.
 """
 
 from __future__ import annotations
@@ -74,7 +76,7 @@ class _Candidate:
 class IdentityTracker:
     """Who is who: unidentified people wait for a confirmed matrícula."""
 
-    confirm_reads: int = 2
+    confirm_reads: int = 1
     window: float = 10.0
     clock: Callable[[], float] = time.monotonic
     identities: dict[int, str] = field(default_factory=dict)
