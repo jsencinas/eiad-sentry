@@ -99,11 +99,12 @@ def setup_demo(args):
     return detector, required, CenterInBoxRule()
 
 
-def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=False) -> dict:
+def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=False, unregistered=None) -> dict:
     names = names or {}
     return {
         "stats": stats_line,
         "card_seen": card_seen,
+        "unregistered": unregistered,
         "people": [
             {
                 "id": tid,
@@ -298,17 +299,19 @@ def run(args) -> None:
                 db.live(results, unidentified=waiting)
 
             names = identities.identities if identities is not None else {}
+            rejected = identities.recently_rejected() if identities is not None else None
             annotated = annotate(
                 frame, found.persons, found.ppe, results,
                 owners(found.persons, found.ppe, rule),
                 header=f"{found.inference_ms:.0f} ms",
                 waiting=waiting, names=names, cards=cards,
                 card_read=bool(cards and results and not waiting),
+                unregistered=rejected,
             )
             # PPE is only judged once the person is identified.
             alerts({t: r for t, r in results.items() if t not in waiting}, annotated)
             if hub is not None:
-                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards)))
+                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards), rejected))
             if args.show:
                 try:
                     cv2.imshow("Sentry", annotated)

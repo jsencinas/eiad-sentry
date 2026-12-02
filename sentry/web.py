@@ -155,7 +155,8 @@ PAGE = """<!doctype html>
   li { padding: 6px 10px; margin: 4px 0; border-radius: 4px; background: #222; }
   .OK { border-left: 4px solid #3c3; } .MISSING { border-left: 4px solid #e33; }
   .UNVERIFIABLE { border-left: 4px solid #eb0; } .PENDING { border-left: 4px solid #888; }
-  #card { padding: 8px 10px; margin: 8px 0; border-radius: 4px; background: #0a4a8a; font-weight: 600; }
+  #card, #unknown { padding: 8px 10px; margin: 8px 0; border-radius: 4px; background: #0a4a8a; font-weight: 600; }
+  #unknown { background: #6a5200; }
 </style>
 </head>
 <body>
@@ -163,6 +164,7 @@ PAGE = """<!doctype html>
   <h1>Sentry: PPE detection (live)</h1>
   <img src="/stream" alt="Live annotated stream">
   <div id="card" hidden>Credencial detectada, mantengala quieta</div>
+  <div id="unknown" hidden></div>
   <div id="stats"></div>
   <ul id="people"></ul>
 </main>
@@ -171,7 +173,10 @@ async function refresh() {
   try {
     const s = await (await fetch('/status.json', {cache: 'no-store'})).json();
     document.getElementById('stats').textContent = s.stats || '';
-    document.getElementById('card').hidden = !s.card_seen;
+    document.getElementById('card').hidden = !s.card_seen || !!s.unregistered;
+    const unknown = document.getElementById('unknown');
+    unknown.hidden = !s.unregistered;
+    unknown.textContent = s.unregistered ? 'Matrícula ' + s.unregistered + ' no registrada' : '';
     const ul = document.getElementById('people');
     ul.replaceChildren(...(s.people || []).map(p => {
       const li = document.createElement('li');

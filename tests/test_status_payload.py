@@ -31,3 +31,11 @@ def test_the_card_message_tells_the_person_what_to_do():
     assert card_text(too_close=False, read=False) == CARD_TEXT
     assert card_text(too_close=True, read=False) == CARD_TOO_CLOSE_TEXT
     assert card_text(too_close=True, read=True) == CARD_READ_TEXT
+
+
+def test_an_unregistered_matricula_is_shown():
+    from sentry.output import card_text
+
+    assert status_payload({}, "", unregistered="A07654321")["unregistered"] == "A07654321"
+    assert status_payload({}, "")["unregistered"] is None
+    assert card_text(too_close=False, read=True, unregistered="A07654321") == "Matricula A07654321 no registrada"
