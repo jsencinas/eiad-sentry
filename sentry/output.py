@@ -22,6 +22,7 @@ COLORS = {
     Verdict.PENDING: (170, 170, 170),
 }
 PPE_COLOR = (230, 160, 40)
+CARD_COLOR = (200, 120, 0)  # credential blue
 UNASSIGNED_COLOR = (120, 120, 120)
 
 
@@ -34,6 +35,7 @@ def _label(img, text: str, x: int, y: int, color) -> None:
 
 
 WAITING_TEXT = "Muestre su credencial"
+CARD_TEXT = "Credencial detectada, mantengala quieta"
 
 
 def person_text(
@@ -59,11 +61,13 @@ def annotate(
     header: str = "",
     waiting: Collection[int] = (),
     names: Mapping[int, str] | None = None,
+    cards: Sequence = (),
 ):
     """Return a copy of `frame` with people, PPE and verdicts drawn on it.
 
     People in `waiting` still have to show their credential; `names` maps
-    identified people to their matrícula.
+    identified people to their matrícula. `cards` are credential cards seen
+    in the frame (boxes), marked with a message.
     """
     names = names or {}
     img = frame.copy()
@@ -83,6 +87,9 @@ def annotate(
         cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), color, 2)
         text = person_text(result, p.track_id, names.get(p.track_id), is_waiting)
         _label(img, text, int(b.x1), int(b.y1), color)
+    for b in cards:
+        cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), CARD_COLOR, 2)
+        _label(img, CARD_TEXT, int(b.x1), int(b.y2) + 18, CARD_COLOR)
     if header:
         _label(img, header, 0, img.shape[0], (40, 40, 40))
     return img

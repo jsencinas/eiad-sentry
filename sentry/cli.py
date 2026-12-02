@@ -97,10 +97,11 @@ def setup_demo(args):
     return detector, required, CenterInBoxRule()
 
 
-def status_payload(results, stats_line: str, waiting=(), names=None) -> dict:
+def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=False) -> dict:
     names = names or {}
     return {
         "stats": stats_line,
+        "card_seen": card_seen,
         "people": [
             {
                 "id": tid,
@@ -231,6 +232,7 @@ def run(args) -> None:
     print(f"[sentry] Mode: {'demo' if args.demo else 'real'} | required: {', '.join(required)}")
     reader = LatestFrameReader(args.source).start()
     seq = 0
+    card_was_seen = False
     try:
         while True:
             seq, frame = reader.read(seq)
@@ -247,6 +249,9 @@ def run(args) -> None:
                 from sentry.card import find_cards, without_card_faces
 
                 cards = find_cards(frame)
+                if cards and not card_was_seen:
+                    print("[credential] Credential card detected")
+                card_was_seen = bool(cards)
                 if cards:  # the photo printed on a credential is not a person
                     found.persons = without_card_faces(found.persons, cards)
             observations = assign_ppe(found.persons, found.ppe, required, rule, frame.shape[0])
@@ -267,12 +272,12 @@ def run(args) -> None:
                 frame, found.persons, found.ppe, results,
                 owners(found.persons, found.ppe, rule),
                 header=f"{found.inference_ms:.0f} ms",
-                waiting=waiting, names=names,
+                waiting=waiting, names=names, cards=cards,
             )
             # PPE is only judged once the person is identified.
             alerts({t: r for t, r in results.items() if t not in waiting}, annotated)
             if hub is not None:
-                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names))
+                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards)))
             if args.show:
                 try:
                     cv2.imshow("Sentry", annotated)
