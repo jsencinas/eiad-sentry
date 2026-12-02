@@ -60,19 +60,13 @@ class Clock:
 SURE, UNSURE = 0.95, 0.8
 
 
-def test_a_sure_read_identifies_the_person_at_once():
+def test_one_read_is_never_enough_however_sure():
     ids = IdentityTracker(clock=Clock())
-    assert ids.add_reads({1: [("A01234567", SURE)]}) == {1: "A01234567"}
-    assert ids.needs_credential([1, 2]) == [2]
-
-
-def test_one_unsure_read_is_not_enough():
-    ids = IdentityTracker(clock=Clock())
-    assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {}
+    assert ids.add_reads({1: [("A01234567", 0.99)]}) == {}
     assert ids.needs_credential([1]) == [1]
 
 
-def test_two_matching_unsure_reads_identify_the_person():
+def test_two_matching_reads_identify_the_person():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
     ids.add_reads({1: [("A01234567", UNSURE)]})
@@ -97,10 +91,16 @@ def test_reads_too_far_apart_do_not_confirm():
     assert ids.add_reads({1: [("A01234567", UNSURE)]}) == {}
 
 
+def identify(ids, reads):
+    """Two matching reads, as the tracker needs."""
+    ids.add_reads(reads)
+    return ids.add_reads(reads)
+
+
 def test_people_who_leave_are_reported_once():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
-    ids.add_reads({1: [("A01234567", SURE)], 2: [("A07654321", SURE)]})
+    identify(ids, {1: [("A01234567", SURE)], 2: [("A07654321", SURE)]})
     assert ids.forget_missing([2]) == {1: "A01234567"}
     assert ids.forget_missing([2]) == {}
     assert ids.identities == {2: "A07654321"}
@@ -152,7 +152,7 @@ def test_the_line_above_must_look_like_a_name():
 def lost_and_found(clock, gap, new_box):
     """Student #1 is identified, the tracker loses them, and #2 appears `gap` seconds later."""
     ids = IdentityTracker(grace=10.0, clock=clock)
-    ids.add_reads({1: [("A01234567", SURE)]})
+    identify(ids, {1: [("A01234567", SURE)]})
     ids.rejoin([Person(1, Box(100, 0, 300, 600))])
     clock.t = gap
     return ids, ids.rejoin([Person(2, new_box)])
@@ -178,7 +178,7 @@ def test_after_the_grace_period_a_new_track_needs_the_credential():
 def test_an_identified_student_still_in_view_is_not_handed_over():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
-    ids.add_reads({1: [("A01234567", SURE)]})
+    identify(ids, {1: [("A01234567", SURE)]})
     alice, bob = Person(1, Box(100, 0, 300, 600)), Person(2, Box(150, 0, 350, 600))
     assert ids.rejoin([alice, bob]) == {}
     assert ids.needs_credential([1, 2]) == [2]

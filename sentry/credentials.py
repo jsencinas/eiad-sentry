@@ -8,11 +8,10 @@ Pure logic, no OCR engine, OpenCV or database, so it is tested on its own:
 - `assign_reads`: give each read to the person holding the card (the text's
   center inside their box), or to the only person in view.
 - `IdentityTracker`: one state per tracked person. A matrícula is accepted
-  after `confirm_reads` matching reads within `window` seconds, or at once
-  if the OCR is sure of it (score >= `sure_score`). On the camera, correct
-  matrículas scored 0.91-0.92 and garbled lines 0.57-0.84, and one blurred
-  still gave a wrong matrícula: a single unsure read must not identify
-  anyone. It also reports who left the frame, and gives a student their
+  after `confirm_reads` matching reads within `window` seconds. One read is
+  never enough, however confident the OCR is: on the camera a wrong
+  matrícula scored 0.93 and correct ones 0.91-0.98, while two misreads
+  rarely agree. It also reports who left the frame, and gives a student their
   identity back when the tracker loses them for a moment and starts a new
   track where they were (`rejoin`).
 """
@@ -124,7 +123,6 @@ class IdentityTracker:
     """Who is who: unidentified people wait for a confirmed matrícula."""
 
     confirm_reads: int = 2
-    sure_score: float = 0.9  # a read this confident is enough on its own
     window: float = 10.0
     grace: float = 10.0  # seconds a lost student can come back as a new track
     reach: float = 1.0  # how far (in their box widths) from where they were last seen
@@ -182,10 +180,8 @@ class IdentityTracker:
             cand = self._pending.setdefault(track_id, _Candidate())
             cand.reads = [(m, t) for m, t in cand.reads if now - t <= self.window]
             cand.reads.extend((m, now) for m, _ in ids)
-            sure = [m for m, score in ids if score >= self.sure_score]
-            for matricula in dict.fromkeys(sure + [m for m, _ in cand.reads]):
-                count = sum(1 for m, _ in cand.reads if m == matricula)
-                if matricula in sure or count >= self.confirm_reads:
+            for matricula in dict.fromkeys(m for m, _ in cand.reads):
+                if sum(1 for m, _ in cand.reads if m == matricula) >= self.confirm_reads:
                     self.identities[track_id] = matricula
                     self._pending.pop(track_id, None)
                     confirmed[track_id] = matricula
