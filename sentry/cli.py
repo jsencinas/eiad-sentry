@@ -132,8 +132,18 @@ def update_identities(
             ids = [f"{m} ({r.score:.2f})" for r in reads for m in find_matriculas(r.text)]
             texts = [f"{r.text} ({r.score:.2f})" for r in reads]
             print(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
+        assigned = assign_reads(reads, persons)
         name = find_name(reads)
-        for track_id, matricula in identities.add_reads(assign_reads(reads, persons)).items():
+        if name:
+            for track_id in assigned:
+                identities.note_name(track_id, name)
+        for track_id, matricula in identities.add_reads(assigned).items():
+            if db is not None and not db.is_registered(matricula):
+                print(f"[credential] #{track_id} showed {matricula}, which is not registered")
+                identities.reject(track_id)
+                db.unregistered(matricula)
+                continue
+            name = identities.name_of(track_id)
             print(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else ""))
             if db is not None:
                 db.identified(track_id, matricula, name)

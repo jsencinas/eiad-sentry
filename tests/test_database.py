@@ -119,18 +119,30 @@ class FakeCursor:
     def execute(self, sql, params):
         if self.db.fail:
             raise OSError("connection refused")
-        table = next(t for t in ("incidencias", "personas", "accesos", "estado_laboratorio")
-                     if f"public.{t}" in sql)
+        if sql.lstrip().startswith("SELECT"):  # the list of registered students
+            self.db.roster_reads += 1
+            self.rows = [(m,) for m in sorted(self.db.registered)]
+            return
+        found = [(sql.find(f"public.{t}"), t) for t in ("incidencias", "personas", "accesos", "estado_laboratorio")]
+        table = min((i, t) for i, t in found if i >= 0)[1]  # the table written to comes first
         self.db.writes.append((table, params))
         self.db.next_id += 1
+        self.rows = [(self.db.next_id,)]
+        if table == "accesos" and "INSERT" in sql and params[0] not in self.db.registered:
+            self.rows = []  # INSERT ... SELECT from personas: nothing for an unknown matrícula
 
     def fetchone(self):
-        return (self.db.next_id,)
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
 
 
 class FakeDB:
     def __init__(self):
         self.writes = []
+        self.registered = {"A01234567"}
+        self.roster_reads = 0
         self.next_id = 100
         self.fail = False
         self.connections = 0
@@ -247,29 +259,59 @@ def test_identified_student_gets_an_entry_and_their_incidents():
     writer.incident(5, ["coat"], "/out/a.jpg")
     writer.incident(9, ["coat"])  # someone else, not identified
     writer.step()
-    persona_id = 101  # the fake database numbers new rows 101, 102, ...
-    assert db.writes[0] == ("personas", ("A01234567", "A01234567"))
-    assert db.writes[1] == ("accesos", (persona_id,))
-    assert ("incidencias", (5, False, True, "/out/a.jpg", persona_id)) in db.writes
+    assert db.writes[0] == ("accesos", ("A01234567",))
+    assert ("incidencias", (5, False, True, "/out/a.jpg", "A01234567")) in db.writes
     assert ("incidencias", (9, False, True, None, None)) in db.writes
 
 
-def test_the_name_read_from_the_card_is_saved():
-    writer, db, _, _ = make_writer(credentials=True)
+def test_the_registered_list_is_read_and_refreshed():
+    writer, db, clock, _ = make_writer(credentials=True)
+    assert not writer.is_registered("A01234567")  # not read yet
+    writer.step()
+    assert writer.is_registered("A01234567") and not writer.is_registered("A07654321")
+    db.registered.add("A07654321")  # registered on the dashboard
+    clock.t = 5.0
+    writer.step()
+    assert not writer.is_registered("A07654321")
+    clock.t = 10.0
+    writer.step()
+    assert writer.is_registered("A07654321") and db.roster_reads == 2
+
+
+def test_an_empty_name_is_filled_in_from_the_credential():
+    writer, db, _, logs = make_writer(credentials=True)
     writer.identified(5, "A01234567", "Ana López Ruiz")
     writer.step()
     assert db.writes[0] == ("personas", ("Ana López Ruiz", "A01234567"))
+    assert db.writes[1] == ("accesos", ("A01234567",))
+    assert any("Ana López Ruiz" in line for line in logs)
+
+
+def test_a_student_removed_from_the_list_gets_no_entry():
+    writer, db, _, logs = make_writer(credentials=True)
+    writer.identified(5, "A07654321")  # not registered (any more)
+    writer.incident(5, ["coat"])
+    writer.step()
+    assert ("incidencias", (5, False, True, None, None)) in db.writes
+    assert any("not registered" in line for line in logs)
+
+
+def test_an_unregistered_credential_is_shown_on_the_dashboard():
+    writer, db, _, _ = make_writer(credentials=True)
+    writer.unregistered("A07654321")
+    writer.step()
+    assert ("estado_laboratorio", ("A07654321",)) in db.writes
 
 
 def test_leaving_the_frame_closes_the_entry():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")
     writer.step()
-    acceso_id = 102
+    acceso_id = 101
     writer.departed(5)
     writer.departed(5)  # a second report does nothing
     writer.step()
-    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", (101,)), ("accesos", (acceso_id,))]
+    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", ("A01234567",)), ("accesos", (acceso_id,))]
 
 
 def test_a_rejoined_student_keeps_their_entry():
@@ -279,18 +321,18 @@ def test_a_rejoined_student_keeps_their_entry():
     writer.incident(8, ["coat"])
     writer.departed(5)  # the old track: nothing to close any more
     writer.step()
-    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", (101,))]
-    assert ("incidencias", (8, False, True, None, 101)) in db.writes
+    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", ("A01234567",))]
+    assert ("incidencias", (8, False, True, None, "A01234567")) in db.writes
     writer.departed(8)
     writer.step()
-    assert ("accesos", (102,)) in db.writes
+    assert ("accesos", (101,)) in db.writes
 
 
 def test_stopping_the_detector_closes_open_entries():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")
     writer.close()
-    assert ("accesos", (102,)) in db.writes
+    assert ("accesos", (101,)) in db.writes
 
 
 def test_live_state_includes_the_waiting_count_only_with_credentials():

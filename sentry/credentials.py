@@ -130,6 +130,29 @@ class IdentityTracker:
     identities: dict[int, str] = field(default_factory=dict)
     _pending: dict[int, _Candidate] = field(default_factory=dict, repr=False)
     _last_seen: dict[int, tuple[Box, float]] = field(default_factory=dict, repr=False)
+    _names: dict[int, str] = field(default_factory=dict, repr=False)
+    _rejected: tuple[str, float] | None = field(default=None, repr=False)
+
+    def note_name(self, track_id: int, name: str) -> None:
+        """A name read from the card this track holds (kept until they are identified or leave)."""
+        self._names[track_id] = name
+
+    def name_of(self, track_id: int) -> str | None:
+        return self._names.get(track_id)
+
+    def reject(self, track_id: int) -> None:
+        """Undo an identification (the matrícula is not registered): they must show a valid credential."""
+        matricula = self.identities.pop(track_id, None)
+        self._pending.pop(track_id, None)
+        self._last_seen.pop(track_id, None)
+        if matricula is not None:
+            self._rejected = (matricula, self.clock())
+
+    def recently_rejected(self, within: float = 10.0) -> str | None:
+        """The last matrícula rejected in the last `within` seconds, to tell the person."""
+        if self._rejected is None or self.clock() - self._rejected[1] > within:
+            return None
+        return self._rejected[0]
 
     def rejoin(self, persons: Sequence[Person]) -> dict[int, int]:
         """Hand identities over to new tracks of the same students; return new -> old track ID.
@@ -195,6 +218,8 @@ class IdentityTracker:
         for t in left:
             del self.identities[t]
             self._last_seen.pop(t, None)
+        for t in [t for t in self._names if t not in still]:
+            del self._names[t]
         for t in [t for t in self._pending if t not in still]:
             del self._pending[t]
         return left

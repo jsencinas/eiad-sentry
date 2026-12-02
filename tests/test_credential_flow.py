@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from sentry.association import Box, Person
 from sentry.cli import update_identities
-from sentry.credentials import IdentityTracker
+from sentry.credentials import IdentityTracker, TextRead
 
 ALICE = Person(1, Box(0, 0, 300, 600))
 CARD = Box(100, 100, 260, 200)
@@ -74,3 +74,53 @@ def test_no_still_while_the_card_is_too_close_to_focus():
     reader = FakeReader()
     step(reader, Trigger(fire=True), still=lambda card, frame: "job", cards=[Box(20, 100, 460, 300)])
     assert reader.jobs == []
+
+
+class ReadingReader(FakeReader):
+    """Returns the same OCR read of a card every time it is asked."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def results(self):
+        return [([TextRead(self.text, CARD, 0.95)], [ALICE])]
+
+
+class FakeDB:
+    def __init__(self, registered):
+        self.registered, self.calls = registered, []
+
+    def is_registered(self, matricula):
+        return matricula in self.registered
+
+    def identified(self, track_id, matricula, name=None):
+        self.calls.append(("identified", track_id, matricula))
+
+    def unregistered(self, matricula):
+        self.calls.append(("unregistered", matricula))
+
+    def departed(self, track_id):
+        self.calls.append(("departed", track_id))
+
+
+def read_twice(identities, reader, db):
+    for _ in range(2):
+        waiting = update_identities(
+            identities, reader, SimpleNamespace(tracked_ids=[1]), {1: None},
+            SimpleNamespace(persons=[ALICE]), FakeFrame(), db,
+        )
+    return waiting
+
+
+def test_a_registered_student_is_identified():
+    identities, db = IdentityTracker(), FakeDB({"A01234567"})
+    assert read_twice(identities, ReadingReader("A01234567"), db) == []
+    assert db.calls == [("identified", 1, "A01234567")]
+
+
+def test_an_unregistered_credential_is_refused_and_reported():
+    identities, db = IdentityTracker(), FakeDB(set())
+    assert read_twice(identities, ReadingReader("A07654321"), db) == [1]
+    assert db.calls == [("unregistered", "A07654321")]
+    assert identities.recently_rejected() == "A07654321"

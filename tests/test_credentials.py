@@ -182,3 +182,23 @@ def test_an_identified_student_still_in_view_is_not_handed_over():
     alice, bob = Person(1, Box(100, 0, 300, 600)), Person(2, Box(150, 0, 350, 600))
     assert ids.rejoin([alice, bob]) == {}
     assert ids.needs_credential([1, 2]) == [2]
+
+
+def test_a_rejected_student_must_show_a_valid_credential_again():
+    clock = Clock()
+    ids = IdentityTracker(clock=clock)
+    identify(ids, {1: [("A07654321", SURE)]})
+    ids.reject(1)
+    assert ids.needs_credential([1]) == [1]
+    assert ids.recently_rejected() == "A07654321"
+    assert ids.add_reads({1: [("A07654321", SURE)]}) == {}  # two new reads are needed
+    clock.t = 11.0
+    assert ids.recently_rejected() is None
+
+
+def test_a_name_read_once_is_remembered_until_they_leave():
+    ids = IdentityTracker(clock=Clock())
+    ids.note_name(1, "Ana Sofía Ramírez Torres")
+    assert ids.name_of(1) == "Ana Sofía Ramírez Torres"
+    ids.forget_missing([])
+    assert ids.name_of(1) is None

@@ -28,20 +28,25 @@ from sentry.smoothing import PersonResult, Verdict
 DB_ITEMS = ("glasses", "coat")
 
 INSERT_INCIDENT = """
-    INSERT INTO public.incidencias (track_id, falta_lentes, falta_bata, foto, persona_id)
-    VALUES (%s, %s, %s, %s, %s)
+    INSERT INTO public.incidencias (track_id, falta_lentes, falta_bata, foto, matricula)
+    VALUES (%s, %s, %s, %s, (SELECT matricula FROM public.personas WHERE matricula = %s))
 """
 
-# Credential check (migration 005): students by matrícula and their entries.
-UPSERT_PERSONA = """
-    INSERT INTO public.personas (nombre, matricula) VALUES (%s, %s)
-    ON CONFLICT (matricula) DO UPDATE SET nombre = CASE
-        -- the name only replaces the placeholder (the matrícula), never an edited one
-        WHEN personas.nombre = personas.matricula THEN EXCLUDED.nombre ELSE personas.nombre END
+# Credential check (migrations 005-006): registered students, by matrícula, and their entries.
+REGISTERED = "SELECT matricula FROM public.personas"
+FILL_NAME = "UPDATE public.personas SET nombre = %s WHERE matricula = %s AND nombre IS NULL"
+# Opens the student's entry, or returns the one still open (e.g. after a detector restart).
+# No row if the student is not registered (any more).
+OPEN_ACCESO = """
+    INSERT INTO public.accesos (matricula)
+    SELECT matricula FROM public.personas WHERE matricula = %s
+    ON CONFLICT (matricula) WHERE salida IS NULL DO UPDATE SET entrada = public.accesos.entrada
     RETURNING id
 """
-OPEN_ACCESO = "INSERT INTO public.accesos (persona_id) VALUES (%s) RETURNING id"
 CLOSE_ACCESO = "UPDATE public.accesos SET salida = now() WHERE id = %s AND salida IS NULL"
+UNREGISTERED = """
+    UPDATE public.estado_laboratorio SET no_registrada = %s, no_registrada_en = now() WHERE id = 1
+"""
 
 UPDATE_LIVE = """
     UPDATE public.estado_laboratorio
@@ -169,8 +174,12 @@ def _psycopg_connect(dsn: str):
 class DatabaseWriter:
     """Queues incidents, identities and live-state updates and writes them from a thread.
 
-    With `credentials`, identified students are recorded in personas/accesos
-    and their incidents carry their persona_id (needs migration 005).
+    With `credentials` (needs migrations 005-006), only students registered
+    in personas are identified: the list is re-read every `roster_every`
+    seconds (`is_registered`). Their entries go to accesos, their incidents
+    carry their matrícula, and an empty name is filled in from the
+    credential. A credential that is not registered is shown on the
+    dashboard (`unregistered`).
     """
 
     def __init__(
@@ -180,6 +189,7 @@ class DatabaseWriter:
         credentials: bool = False,
         refresh: float = 2.0,
         stale_after: float = 5.0,
+        roster_every: float = 10.0,
         connect: Callable[[str], object] | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: Callable[[str], None] = print,
@@ -189,12 +199,15 @@ class DatabaseWriter:
         self.credentials = credentials
         self.refresh = refresh
         self.stale_after = stale_after
+        self.roster_every = roster_every
+        self._registered: frozenset[str] | None = None  # None until first read
+        self._roster_at = float("-inf")
         self._connect = connect or _psycopg_connect
         self._clock = clock
         self._log = log
         self._conn = None
         self._ops: queue.Queue[tuple] = queue.Queue(maxsize=1000)  # written in order
-        self._accesos: dict[int, tuple[int, int]] = {}  # track_id -> (persona_id, acceso_id)
+        self._accesos: dict[int, tuple[str, int]] = {}  # track_id -> (matrícula, acceso_id)
         self._lock = threading.Lock()
         self._live: LiveState | None = None
         self._live_at = clock()
@@ -215,6 +228,15 @@ class DatabaseWriter:
         params = incident_params(track_id, missing, self.item_map, photo)
         if params is not None:
             self._queue(("incident", track_id, params))
+
+    def is_registered(self, matricula: str) -> bool:
+        """True if the matrícula is in personas (as of the last read of the list)."""
+        with self._lock:
+            return self._registered is not None and matricula in self._registered
+
+    def unregistered(self, matricula: str) -> None:
+        """A credential was read whose matrícula is not registered: tell the dashboard."""
+        self._queue(("unregistered", None, matricula))
 
     def identified(self, track_id: int, matricula: str, name: str | None = None) -> None:
         """A student showed their credential: record the person and their entry."""
@@ -265,9 +287,12 @@ class DatabaseWriter:
         """One write cycle: pending records in order, then the live state if due."""
         try:
             self._flush_ops()
+            now = self._clock()
+            if self.credentials and now - self._roster_at >= self.roster_every:
+                self._read_roster()
+                self._roster_at = now
             with self._lock:
                 state, at = self._live, self._live_at
-            now = self._clock()
             if state is None or now - at > self.stale_after:
                 state = NO_SIGNAL  # no frames lately: the stream or the detector stalled
             if state != self._written or now - self._written_at >= self.refresh:
@@ -284,6 +309,13 @@ class DatabaseWriter:
                 except Exception:  # noqa: BLE001
                     pass
                 self._conn = None
+
+    def _read_roster(self) -> None:
+        with self._cursor() as cur:
+            cur.execute(REGISTERED, ())
+            registered = frozenset(row[0] for row in cur.fetchall())
+        with self._lock:
+            self._registered = registered
 
     def _cursor(self):
         if self._conn is None:
@@ -303,15 +335,22 @@ class DatabaseWriter:
         kind, track_id, data = op
         with self._cursor() as cur:
             if kind == "incident":
-                persona_id = self._accesos.get(track_id, (None, None))[0]
-                cur.execute(INSERT_INCIDENT, data + (persona_id,))
+                matricula = self._accesos.get(track_id, (None, None))[0]
+                cur.execute(INSERT_INCIDENT, data + (matricula,))
             elif kind == "identified":
                 matricula, name = data
-                # Without a name read from the card, the matrícula stands in for it.
-                cur.execute(UPSERT_PERSONA, (name or matricula, matricula))
-                persona_id = cur.fetchone()[0]
-                cur.execute(OPEN_ACCESO, (persona_id,))
-                self._accesos[track_id] = (persona_id, cur.fetchone()[0])
+                if name:
+                    cur.execute(FILL_NAME, (name, matricula))
+                    if cur.rowcount:
+                        self._log(f"[db] {matricula}: name read from the credential, {name}")
+                cur.execute(OPEN_ACCESO, (matricula,))
+                row = cur.fetchone()
+                if row is None:
+                    self._log(f"[db] {matricula} is not registered: no entry recorded")
+                else:
+                    self._accesos[track_id] = (matricula, row[0])
+            elif kind == "unregistered":
+                cur.execute(UNREGISTERED, (data,))
             elif kind == "rejoined":
                 if data in self._accesos:
                     self._accesos[track_id] = self._accesos.pop(data)
