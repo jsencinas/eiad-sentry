@@ -395,9 +395,12 @@ static esp_err_t captureHandler(httpd_req_t *req) {
   s->set_quality(s, JPEG_QUALITY);
   flushFrames(2);
   xSemaphoreGive(cameraLock);
-  stillWanted = false;
+  // The stream stays paused until the still is sent: the camera's WiFi is
+  // slow, and sharing it with the stream made a 200 KB still take 8-12 s
+  // to send instead of 1-2 s.
 
   if (!copy) {
+    stillWanted = false;
     Serial.println(fb ? "No memory for the still" : "Still capture failed");
     httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Still capture failed");
     return ESP_FAIL;
@@ -409,7 +412,10 @@ static esp_err_t captureHandler(httpd_req_t *req) {
   char lumaText[8];  // lives until httpd_resp_send below
   snprintf(lumaText, sizeof(lumaText), "%d", luma);
   httpd_resp_set_hdr(req, "X-Brightness", lumaText);  // lets the Pi log and check it
+  uint32_t sendStart = millis();
   esp_err_t res = httpd_resp_send(req, (const char *)copy, len);
+  stillWanted = false;
+  Serial.printf("Still sent in %u ms\n", (unsigned)(millis() - sendStart));
   free(copy);
   return res;
 }
