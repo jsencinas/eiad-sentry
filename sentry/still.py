@@ -9,6 +9,7 @@ card is being held up (see sentry/card.py).
 
 from __future__ import annotations
 
+import time
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -76,7 +77,9 @@ def still_job(
     """
 
     def one():
+        start = time.perf_counter()
         still = fetch(url)
+        fetched_ms = (time.perf_counter() - start) * 1000
         if rotation is not None:
             import cv2
 
@@ -87,7 +90,7 @@ def still_job(
         level = brightness(area)
         if log is not None:
             log(f"[credential] still {width}x{height}, card area {crop.x2 - crop.x1}x{crop.y2 - crop.y1}, "
-                f"brightness {level:.0f}")
+                f"brightness {level:.0f}, downloaded in {fetched_ms:.0f} ms")
         return area, crop, level
 
     def job():

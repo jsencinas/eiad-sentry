@@ -92,3 +92,30 @@ def test_each_image_is_shown_to_the_debug_hook_before_ocr():
     r.submit("frame", [ALICE])
     r.run_once(lambda f: [])
     assert shown == ["frame"]
+
+
+class Timer:
+    """Each call returns the next of the given times (seconds)."""
+
+    def __init__(self, *times):
+        self.times = iter(times)
+
+    def __call__(self):
+        return next(self.times)
+
+
+def test_timing_logs_how_long_the_image_and_ocr_took():
+    logs = []
+    r = CredentialReader(engine_factory=lambda: None, log=logs.append, timing=True,
+                         timer=Timer(10.0, 11.25, 11.25, 12.0))
+    r.submit("frame", [ALICE])
+    r.run_once(lambda f: [CARD])
+    assert logs == ["[credential] image ready in 1250 ms, OCR took 750 ms"]
+
+
+def test_no_timing_lines_unless_asked():
+    logs = []
+    r = CredentialReader(engine_factory=lambda: None, log=logs.append)
+    r.submit("frame", [ALICE])
+    r.run_once(lambda f: [CARD])
+    assert logs == []

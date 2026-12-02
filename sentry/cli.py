@@ -10,6 +10,7 @@ from pathlib import Path
 from sentry.association import CenterInBoxRule, assign_ppe, owners
 from sentry.classes import ClassNameError, class_ids
 from sentry.cooldown import Cooldown
+from sentry.logtime import log as clog
 from sentry.smoothing import Smoother
 
 DEMO_MODEL = "yolov8n.pt"
@@ -118,6 +119,8 @@ def status_payload(results, stats_line: str, waiting=(), names=None, card_seen=F
 
 
 _last_card_log = [float("-inf")]
+# When a card was first seen while someone was waiting to be identified (None: no card yet).
+_card_since: list[float | None] = [None]
 
 
 def _log_card(card, frame_width: int, every: float = 2.0) -> None:
@@ -131,7 +134,7 @@ def _log_card(card, frame_width: int, every: float = 2.0) -> None:
     why = ("too far, asking to bring it closer" if too_far(card, frame_width)
            else "too close, asking to move it back" if too_close(card, frame_width)
            else "readable, a still is taken once it is held still")
-    print(f"[credential] card at {card.width / frame_width:.0%} of the width: {why}")
+    clog(f"[credential] card at {card.width / frame_width:.0%} of the width: {why}")
 
 
 def update_identities(
@@ -149,7 +152,7 @@ def update_identities(
         if debug:
             ids = [f"{m} ({r.score:.2f})" for r in reads for m in find_matriculas(r.text)]
             texts = [f"{r.text} ({r.score:.2f})" for r in reads]
-            print(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
+            clog(f"[credential] OCR: {len(texts)} texts, matrículas {ids or 'none'}: {texts[:12]}")
         assigned = assign_reads(reads, persons)
         name = find_name(reads)
         if name:
@@ -157,23 +160,29 @@ def update_identities(
                 identities.note_name(track_id, name)
         for track_id, matricula in identities.add_reads(assigned).items():
             if db is not None and not db.is_registered(matricula):
-                print(f"[credential] #{track_id} showed {matricula}, which is not registered")
+                clog(f"[credential] #{track_id} showed {matricula}, which is not registered")
                 identities.reject(track_id)
                 db.unregistered(matricula)
                 continue
             name = identities.name_of(track_id)
-            print(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else ""))
+            took = "" if _card_since[0] is None else f", {time.monotonic() - _card_since[0]:.1f} s after the card was first seen"
+            clog(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else "") + took)
+            _card_since[0] = None
             if db is not None:
                 db.identified(track_id, matricula, name)
     for track_id, old in identities.rejoin(found.persons).items():
-        print(f"[credential] #{track_id} is #{old} ({identities.identities[track_id]}) again")
+        clog(f"[credential] #{track_id} is #{old} ({identities.identities[track_id]}) again")
         if db is not None:
             db.rejoined(track_id, old)
     for track_id, matricula in identities.forget_missing(smoother.tracked_ids).items():
-        print(f"[credential] #{track_id} ({matricula}) left")
+        clog(f"[credential] #{track_id} ({matricula}) left")
         if db is not None:
             db.departed(track_id)
     waiting = identities.needs_credential(results)
+    if not waiting:
+        _card_since[0] = None
+    elif cards and _card_since[0] is None:
+        _card_since[0] = time.monotonic()
     if waiting and credential_reader.due():
         if still is None:
             credential_reader.submit(frame.copy(), found.persons)
@@ -188,6 +197,8 @@ def update_identities(
                 _log_card(cards[0], frame.shape[1])
             card = trigger.update(readable)
             if card is not None:
+                if debug:
+                    clog(f"[credential] card held still at {card.width / frame.shape[1]:.0%} of the width, taking a still")
                 credential_reader.submit_job(still(card, frame), found.persons)
     return waiting
 
@@ -252,18 +263,18 @@ def run(args) -> None:
                     old.unlink()
 
         identities = IdentityTracker()
-        credential_reader = CredentialReader(on_image=on_image).start()
+        credential_reader = CredentialReader(on_image=on_image, log=clog, timing=args.credential_debug).start()
         url = capture_url(args.source) if args.capture_url == "auto" else args.capture_url
         if url and url != "none":
             trigger = CardTrigger()
-            log = print if args.credential_debug else None
+            log = clog if args.credential_debug else None
 
             def still(card, frame):
                 height, width = frame.shape[:2]
                 return still_job(url, card, (width, height), rotation, log=log, flatten=flatten_card)
 
-            print(f"[credential] Cards held up are read from full-resolution stills: {url}")
-        print("[credential] Each person must show their credential before their PPE is checked")
+            clog(f"[credential] Cards held up are read from full-resolution stills: {url}")
+        clog("[credential] Each person must show their credential before their PPE is checked")
 
     smoother = Smoother(required, window=args.window, min_samples=args.min_samples)
     alerts = AlertDispatcher(Cooldown(args.cooldown), args.save_dir, hook=violation)
@@ -301,7 +312,7 @@ def run(args) -> None:
                 cards = find_cards(frame)
                 now = time.monotonic()
                 if cards and now - card_last_seen > 3.0:  # log a card once, not every flicker
-                    print("[credential] Credential card detected")
+                    clog("[credential] Credential card detected")
                 if cards:
                     card_last_seen = now
                 if cards:  # the photo printed on a credential is not a person

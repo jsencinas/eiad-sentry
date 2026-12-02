@@ -158,7 +158,7 @@ With `--credential`, each person must show their Tec credential before their PPE
 - **Speed:** OCR runs on the Pi's CPU in a background thread, about 1 s per image, only while someone is waiting. The Coral keeps doing detection meanwhile.
 - **Holding the card:** show the side with the matrícula to the camera, still, about 30 cm away (closer is out of focus), for 2–3 seconds.
 - **The photo on the card** is not taken for a second person.
-- **`--credential-debug`** prints what OCR reads and saves the last image it read as `credential_last.jpg` in `--save-dir`.
+- **`--credential-debug`** prints what OCR reads and saves the last image it read as `credential_last.jpg` in `--save-dir`. It also times each step: every `[credential]` line carries the time to the millisecond, each still says how long it took to download, each read says how long the image and OCR took, and an identification says how many seconds passed since the card was first seen.
 - **With `--db`:** the student is found or created in `personas` by matrícula, the entry is opened in `accesos`, and it is closed when they leave the frame. Their incidents carry their `persona_id`, and `estado_laboratorio.sin_credencial` counts who is still waiting. Needs migration `005_credenciales.sql`.
 
 Install the OCR engine in the venv without its GUI OpenCV dependency, which clashes with `opencv-python-headless`:

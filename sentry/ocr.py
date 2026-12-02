@@ -88,13 +88,21 @@ class CredentialReader:
         clock: Callable[[], float] = time.monotonic,
         log: Callable[[str], None] = print,
         on_image: Callable[[object], None] | None = None,
+        timing: bool = False,
+        timer: Callable[[], float] = time.perf_counter,
     ) -> None:
-        """on_image: called with each image right before OCR reads it (for debugging)."""
+        """on_image: called with each image right before OCR reads it (for debugging).
+
+        timing: log how long each job took to produce its image (the still's
+        download) and how long OCR took on it.
+        """
         self.interval = interval
         self._on_image = on_image
         self._engine_factory = engine_factory
         self._clock = clock
         self._log = log
+        self._timing = timing
+        self._timer = timer
         self._cond = threading.Condition()
         self._job: tuple[Job, list[Person]] | None = None
         self._done: list[tuple[list[TextRead], list[Person]]] = []
@@ -146,10 +154,17 @@ class CredentialReader:
             return False
         make_image, persons = job
         try:
+            start = self._timer()
             image, to_frame = make_image()
+            ready = self._timer()
             if self._on_image is not None:
                 self._on_image(image)
+            read_start = self._timer()
             reads = [TextRead(r.text, to_frame(r.box), r.score, r.box) for r in engine(image)]
+            if self._timing:
+                done = self._timer()
+                self._log(f"[credential] image ready in {(ready - start) * 1000:.0f} ms, "
+                          f"OCR took {(done - read_start) * 1000:.0f} ms")
         except Exception as e:  # noqa: BLE001 - a bad frame or a failed fetch must not stop the reader
             self._log(f"[credential] OCR failed: {e}")
             reads = []
