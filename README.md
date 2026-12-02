@@ -19,9 +19,7 @@ ESP32-CAM (or laptop webcam) --MJPEG/WiFi--> Raspberry Pi 5: ppe_detector.py -->
 | `sentry/output.py` | Annotated frames, `on_violation` hook, console stats |
 | `sentry/web.py` | Live web viewer (MJPEG in the browser) |
 | `sentry/database.py` | Writes alerts and the live lab state to the lab-monitor PostgreSQL database |
-| `frame_ingest.py`, `sentry/ingest.py` | Receives frames pushed by the ESP32-CAM over HTTPS and re-serves them as local MJPEG |
-| `firmware/` | ESP32-CAM firmware that pushes frames to the Pi ([guide](firmware/README.md)) |
-| `tools/` | ESP32-CAM simulator for the laptop and a stream check for the Pi ([guide](tools/README.md)) |
+| `tools/` | ESP32-CAM simulator for the laptop, to test without the camera ([guide](tools/README.md)) |
 | `tests/` | `pytest` tests; they need no camera, model or OpenCV |
 | `raspberry_setup.md` | How the Pi was connected to the Tec enterprise WiFi and Tailscale |
 
@@ -77,16 +75,15 @@ Other substitute objects: `--require bottle`, `--require cup`, `--require "cell 
 
 A stats line (analysis fps and inference time per frame) is printed every 5 s. An alert is raised at most once every `--cooldown` seconds per person.
 
-## Camera on another network
+## ESP32-CAM
 
-The ESP32-CAM and the Pi are on different networks, and the ESP32 cannot run Tailscale. So the camera pushes its frames over HTTPS to a Tailscale Funnel URL of the Pi, and `frame_ingest.py` hands them to the detector as a local stream:
+The camera and the Pi are on the same network (the Tec WiFi), and the detector reads the camera's stream directly. The camera is mounted sideways, so the Pi straightens the frames:
 
 ```bash
-python frame_ingest.py --token-file ~/.sentry_token          # receives the camera's frames
-python ppe_detector.py --demo --source http://127.0.0.1:8084/stream --save-dir out --web
+python ppe_detector.py --demo --source http://CAMERA_IP/stream --rotate 270 --save-dir out --web
 ```
 
-Setup, flashing and security are in the [firmware guide](firmware/README.md). `tools/push_frames.py` does the same from the laptop webcam, to test the path before flashing the camera.
+The camera's IP is printed on its serial monitor. The Tec network assigns it dynamically; a DHCP reservation for the camera's MAC keeps it fixed.
 
 ## Live web viewer
 
@@ -157,7 +154,7 @@ Database writes happen in a background thread: if the database is slow or down, 
 
 With `--credential`, each person must show their Tec credential before their PPE is checked. Until then they are labeled **Muestre su credencial**. OCR reads the printed matrícula (`A0`/`L0` + 7 digits) near that person. It takes two matching reads to identify them, so a single misread never does.
 
-- **Full-resolution stills:** the 640x480 stream is too coarse to read a matrícula. The detector looks for the credential's blue, card-shaped area in each frame. Once a card is held still for half a second, it fetches one 1600x1200 still from the camera (`http://CAMERA_IP:81/capture`, firmware in `CAM/`) and reads only the card's area. The stream pauses for about half a second per still. `--capture-url URL` sets another still URL; `--capture-url none` reads the stream frames instead (for webcams and video files, the default).
+- **Full-resolution stills:** the 640x480 stream is too coarse to read a matrícula. The detector looks for the credential's blue, card-shaped area in each frame. Once a card is held still for half a second, it fetches one 1600x1200 still from the camera (`http://CAMERA_IP:81/capture`, firmware in `CAM/`) and reads only the card's area. The stream pauses for about a second per still; a dark still is retaken (up to three), and a card closer than about 30 cm (wider than half the frame) is labeled "alejela un poco" and not photographed. `--capture-url URL` sets another still URL; `--capture-url none` reads the stream frames instead (for webcams and video files, the default).
 - **Speed:** OCR runs on the Pi's CPU in a background thread, about 1 s per image, only while someone is waiting. The Coral keeps doing detection meanwhile.
 - **Holding the card:** show the side with the matrícula to the camera, still, about 30 cm away (closer is out of focus), for 2–3 seconds.
 - **The photo on the card** is not taken for a second person.
@@ -196,7 +193,6 @@ python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--requi
 | `--web-host` | Tailscale IP | Address the viewer listens on |
 | `--web-port` | `8082` | Viewer port (8081 is the simulator, 81 the ESP32-CAM) |
 | `--db` | off | Write alerts and the live state to the lab-monitor database |
-| `--credential` | off | Identify each person by the matrícula on their credential (OCR) before checking their PPE |
 | `--db-map` | none | Demo: which database item (`glasses`, `coat`, or both: `glasses+coat`) each substitute object stands for |
 | `--window` | `15` | Frames in the majority vote window |
 | `--min-samples` | `5` | Samples needed before deciding |
