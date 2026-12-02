@@ -157,8 +157,11 @@ Database writes happen in a background thread: if the database is slow or down, 
 
 With `--credential`, each person must show their Tec credential before their PPE is checked. Until then they are labeled **Muestre su credencial**. OCR reads the printed matrícula (`A0`/`L0` + 7 digits) near that person. It takes two matching reads to identify them, so a single misread never does.
 
-- **Speed:** OCR runs on the Pi's CPU in a background thread, about 1 s per frame, once per second, only while someone is waiting. The Coral keeps doing detection meanwhile.
-- **Holding the card:** show the side with the matrícula to the camera, still and close (within about 50 cm), for 2–3 seconds.
+- **Full-resolution stills:** the 640x480 stream is too coarse to read a matrícula. The detector looks for the credential's blue, card-shaped area in each frame. Once a card is held still for half a second, it fetches one 1600x1200 still from the camera (`http://CAMERA_IP:81/capture`, firmware in `CAM/`) and reads only the card's area. The stream pauses for about half a second per still. `--capture-url URL` sets another still URL; `--capture-url none` reads the stream frames instead (for webcams and video files, the default).
+- **Speed:** OCR runs on the Pi's CPU in a background thread, about 1 s per image, only while someone is waiting. The Coral keeps doing detection meanwhile.
+- **Holding the card:** show the side with the matrícula to the camera, still, about 30 cm away (closer is out of focus), for 2–3 seconds.
+- **The photo on the card** is not taken for a second person.
+- **`--credential-debug`** prints what OCR reads and saves the last image it read as `credential_last.jpg` in `--save-dir`.
 - **With `--db`:** the student is found or created in `personas` by matrícula, the entry is opened in `accesos`, and it is closed when they leave the frame. Their incidents carry their `persona_id`, and `estado_laboratorio.sin_credencial` counts who is still waiting. Needs migration `005_credenciales.sql`.
 
 Install the OCR engine in the venv without its GUI OpenCV dependency, which clashes with `opencv-python-headless`:
@@ -173,7 +176,7 @@ pip install --no-deps rapidocr
 ```
 python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--require OBJECTS] [--model WEIGHTS]
     [--conf 0.4] [--imgsz 640] [--save-dir out] [--cooldown 10] [--show]
-    [--web] [--web-host HOST] [--web-port 8082] [--db DSN] [--db-map ITEM=glasses|coat|glasses+coat]
+    [--web] [--web-host HOST] [--web-port 8082] [--credential [--capture-url URL|none] [--credential-debug]] [--db DSN] [--db-map ITEM=glasses|coat|glasses+coat]
     [--window 15] [--min-samples 5] [--stats-interval 5]
 ```
 
