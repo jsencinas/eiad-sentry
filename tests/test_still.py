@@ -64,3 +64,23 @@ def test_a_bright_still_is_used_at_once():
     job = still_job("u", Box(160, 120, 320, 220), (640, 480), fetch=fetch, brightness=lambda img: 90.0)
     job()
     assert len(stills) == 1
+
+
+def test_the_card_is_flattened_and_its_boxes_mapped_back():
+    still, flat = FakeImage(1600, 1200), object()
+    job = still_job(
+        "u", Box(160, 120, 320, 220), (640, 480), fetch=lambda url: still, brightness=lambda img: 100.0,
+        flatten=lambda area: (flat, lambda box: Box(box.x1 + 50, box.y1 + 50, box.x2 + 50, box.y2 + 50)),
+    )
+    image, to_frame = job()
+    assert image is flat
+    # Flat card -> card area (+50 px) -> stream frame (crop at 300, 237; 2.5x).
+    assert to_frame(Box(0, 0, 0, 0)) == Box(140, 114.8, 140, 114.8)
+
+
+def test_without_a_card_in_the_still_the_whole_area_is_read():
+    still = FakeImage(1600, 1200)
+    job = still_job("u", Box(160, 120, 320, 220), (640, 480), fetch=lambda url: still,
+                    brightness=lambda img: 100.0, flatten=lambda area: None)
+    image, _ = job()
+    assert image is still

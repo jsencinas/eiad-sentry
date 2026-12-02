@@ -7,6 +7,7 @@ view, and reads only the card's area of it:
 - `find_cards`: blue, card-shaped regions in a frame (OpenCV, imported lazily).
 - `CardTrigger`: fires once a card has stayed still for a moment (a moving
   card blurs in a full-resolution shot), then waits before firing again.
+- `flatten_card`: the card alone, cut out of the still and turned flat for OCR.
 - `crop_region`: where the card is in the still, and how to map text found
   there back to stream coordinates (so it can be given to the right person).
 - `without_card_faces`: drops "people" that are the photo printed on a card.
@@ -16,6 +17,7 @@ Everything but `find_cards` is pure Python and tested without OpenCV.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
@@ -46,7 +48,18 @@ def _gap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
 
 
 def find_cards(frame, min_area: float = 0.01, min_fill: float = 0.45) -> list[Box]:
-    """Blue card-shaped regions, biggest first, as upright boxes in frame coordinates.
+    """Blue card-shaped regions, biggest first, as upright boxes in frame coordinates."""
+    import cv2
+
+    boxes = []
+    for hull in _card_hulls(frame, min_area, min_fill):
+        x, y, bw, bh = cv2.boundingRect(hull)
+        boxes.append(Box(float(x), float(y), float(x + bw), float(y + bh)))
+    return sorted(boxes, key=lambda b: b.width * b.height, reverse=True)
+
+
+def _card_hulls(frame, min_area: float = 0.01, min_fill: float = 0.45) -> list:
+    """Outlines (convex hulls) of the blue card-shaped regions in a frame.
 
     The printed photo splits the card's blue in pieces (a big one and a thin
     border on the photo's side), so blue pieces close to a big one are joined
@@ -84,9 +97,58 @@ def find_cards(frame, min_area: float = 0.01, min_fill: float = 0.45) -> list[Bo
         (_, _), (w, h), _ = cv2.minAreaRect(hull)
         if not card_shaped(w, h) or area < min_fill * w * h:
             continue
-        x, y, bw, bh = cv2.boundingRect(hull)
-        cards.append(Box(float(x), float(y), float(x + bw), float(y + bh)))
-    return sorted(cards, key=lambda b: b.width * b.height, reverse=True)
+        cards.append(hull)
+    return cards
+
+
+def _corners(points) -> list[tuple[float, float]]:
+    """A rectangle's 4 corners as top-left, top-right, bottom-right, bottom-left, long side on top.
+
+    The stream is already turned upright, so the card's text runs along its
+    long side and the corner nearest the image's top-left is its top-left.
+    """
+    cx = sum(p[0] for p in points) / 4
+    cy = sum(p[1] for p in points) / 4
+    pts = sorted(points, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))  # clockwise, y down
+    start = min(range(4), key=lambda i: pts[i][0] + pts[i][1])
+    pts = pts[start:] + pts[:start]
+
+    if math.dist(pts[0], pts[1]) < math.dist(pts[0], pts[3]):  # held upright: turn it to lie flat
+        pts = pts[1:] + pts[:1]
+    return [(float(x), float(y)) for x, y in pts]
+
+
+def flatten_card(image, min_width: int = 400, max_width: int = 1000):
+    """The biggest card in `image`, cut out and turned flat; None if there is no card.
+
+    Returns (card image, to_image), where to_image maps a box in the flat card
+    back to `image` coordinates. Only the card is left, so text around it
+    (a whiteboard, a shirt) is not read, and its lines become horizontal.
+    The card keeps about its own size: enlarging it made the OCR worse.
+    """
+    import cv2
+    import numpy as np
+
+    hulls = _card_hulls(image)
+    if not hulls:
+        return None
+    hull = max(hulls, key=cv2.contourArea)
+    corners = _corners([tuple(p) for p in cv2.boxPoints(cv2.minAreaRect(hull))])
+    long_side = math.dist(corners[0], corners[1])
+    width = int(min(max(long_side, min_width), max_width))
+    height = round(width / CARD_RATIO)
+    flat = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
+    matrix = cv2.getPerspectiveTransform(np.float32(corners), flat)
+    back = np.linalg.inv(matrix)
+    card = cv2.warpPerspective(image, matrix, (width, height))
+
+    def to_image(box: Box) -> Box:
+        quad = np.float32([[[box.x1, box.y1]], [[box.x2, box.y1]], [[box.x2, box.y2]], [[box.x1, box.y2]]])
+        pts = cv2.perspectiveTransform(quad, back).reshape(-1, 2)
+        xs, ys = pts[:, 0], pts[:, 1]
+        return Box(float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
+
+    return card, to_image
 
 
 @dataclass

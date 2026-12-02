@@ -3,7 +3,7 @@
 The camera firmware (CAM/) serves its stream on port 80 and, on port 81,
 `/capture`: one 1600x1200 JPEG. The stream is too coarse to read a
 matrícula; the still has 2.5 times the detail. Taking a still pauses the
-stream for about half a second, so the detector only asks for one when a
+stream for 1-2 seconds, so the detector only asks for one when a
 card is being held up (see sentry/card.py).
 """
 
@@ -58,6 +58,7 @@ def still_job(
     log: Callable[[str], None] | None = None,
     brightness: Callable[[object], float] = _brightness,
     tries: int = MAX_TRIES,
+    flatten: Callable[[object], tuple[object, Callable[[Box], Box]] | None] | None = None,
 ):
     """A CredentialReader job: fetch a still and return the card's area of it.
 
@@ -68,6 +69,10 @@ def still_job(
     The camera's exposure is not always settled when it takes a still, and a
     dark one cannot be read: up to `tries` stills are taken until the card's
     area is bright enough, and the brightest is kept.
+
+    `flatten` (e.g. card.flatten_card) cuts the card itself out of that area
+    and turns it flat, so only the card is read; if it finds no card, the
+    whole area is read.
     """
 
     def one():
@@ -93,6 +98,11 @@ def still_job(
                 best = (area, crop, level)
             if level >= MIN_BRIGHTNESS:
                 break
-        return best[0], best[1].to_frame
+        area, crop = best[0], best[1]
+        flat = flatten(area) if flatten is not None else None
+        if flat is None:
+            return area, crop.to_frame
+        card, to_area = flat
+        return card, lambda box: crop.to_frame(to_area(box))
 
     return job

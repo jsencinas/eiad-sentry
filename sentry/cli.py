@@ -198,7 +198,7 @@ def run(args) -> None:
 
     identities = credential_reader = trigger = still = None
     if args.credential:
-        from sentry.card import CardTrigger
+        from sentry.card import CardTrigger, flatten_card
         from sentry.credentials import IdentityTracker
         from sentry.ocr import CredentialReader
         from sentry.still import capture_url, still_job
@@ -220,7 +220,7 @@ def run(args) -> None:
 
             def still(card, frame):
                 height, width = frame.shape[:2]
-                return still_job(url, card, (width, height), rotation, log=log)
+                return still_job(url, card, (width, height), rotation, log=log, flatten=flatten_card)
 
             print(f"[credential] Cards held up are read from full-resolution stills: {url}")
         print("[credential] Each person must show their credential before their PPE is checked")

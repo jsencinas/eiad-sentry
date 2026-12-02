@@ -1,5 +1,7 @@
 from sentry.association import Box, Person
-from sentry.card import CardTrigger, card_shaped, crop_region, without_card_faces
+import pytest
+
+from sentry.card import CardTrigger, _corners, card_shaped, crop_region, without_card_faces
 
 
 class FakeClock:
@@ -102,3 +104,42 @@ def test_a_card_filling_most_of_the_frame_is_too_close():
 
     assert not too_close(Box(100, 100, 290, 220), 480)  # 40 % of the width: readable
     assert too_close(Box(60, 100, 420, 330), 480)  # 75 %: out of focus
+
+
+def test_card_corners_start_top_left_with_the_long_side_on_top():
+    tilted = [(110, 40), (300, 60), (290, 180), (100, 160)]  # in any order below
+    assert _corners([tilted[2], tilted[0], tilted[3], tilted[1]]) == [
+        (110, 40), (300, 60), (290, 180), (100, 160)]
+
+
+def test_a_card_held_upright_is_turned_to_lie_flat():
+    upright = [(100, 100), (200, 100), (200, 260), (100, 260)]
+    import math
+
+    top_left, top_right, _, bottom_left = _corners(upright)
+    assert math.dist(top_left, top_right) == 160  # the long side is on top
+    assert math.dist(top_left, bottom_left) == 100
+
+
+def test_flatten_card_cuts_out_a_tilted_card():
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from sentry.card import flatten_card
+
+    image = np.full((600, 800, 3), 255, np.uint8)
+    rect = ((400.0, 300.0), (500.0, 315.0), 10.0)  # a card, tilted 10 degrees
+    cv2.fillPoly(image, [cv2.boxPoints(rect).astype(np.int32)], (200, 120, 40))  # Tec blue, BGR
+    card, to_image = flatten_card(image)
+    height, width = card.shape[:2]
+    assert abs(width / height - 85.6 / 54.0) < 0.02
+    assert card.mean() < 200  # all card, no white around it
+    back = to_image(Box(0, 0, width, height))
+    assert abs(back.center[0] - 400) < 5 and abs(back.center[1] - 300) < 5
+
+
+def test_flatten_card_finds_nothing_without_a_card():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from sentry.card import flatten_card
+
+    assert flatten_card(np.full((400, 600, 3), 255, np.uint8)) is None
