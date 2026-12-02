@@ -36,6 +36,7 @@ def _label(img, text: str, x: int, y: int, color) -> None:
 
 WAITING_TEXT = "Muestre su credencial"
 CARD_TEXT = "Credencial detectada, mantengala quieta"
+CARD_TOO_CLOSE_TEXT = "Credencial detectada, alejela un poco"
 
 
 def person_text(
@@ -88,8 +89,11 @@ def annotate(
         text = person_text(result, p.track_id, names.get(p.track_id), is_waiting)
         _label(img, text, int(b.x1), int(b.y1), color)
     for b in cards:
+        from sentry.card import too_close
+
+        text = CARD_TOO_CLOSE_TEXT if too_close(b, img.shape[1]) else CARD_TEXT
         cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), CARD_COLOR, 2)
-        _label(img, CARD_TEXT, int(b.x1), int(b.y2) + 18, CARD_COLOR)
+        _label(img, text, max(0, min(int(b.x1), img.shape[1] - 300)), min(int(b.y2) + 18, img.shape[0] - 20), CARD_COLOR)
     if header:
         _label(img, header, 0, img.shape[0], (40, 40, 40))
     return img

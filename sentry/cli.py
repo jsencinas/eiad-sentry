@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 import sys
 from pathlib import Path
 
@@ -143,7 +144,11 @@ def update_identities(
         if still is None:
             credential_reader.submit(frame.copy(), found.persons)
         else:
-            card = trigger.update(cards)
+            from sentry.card import too_close
+
+            # A card too close to the lens is out of focus: wait until it moves back.
+            readable = [c for c in cards if not too_close(c, frame.shape[1])]
+            card = trigger.update(readable)
             if card is not None:
                 credential_reader.submit_job(still(card, frame), found.persons)
     return waiting
@@ -232,7 +237,7 @@ def run(args) -> None:
     print(f"[sentry] Mode: {'demo' if args.demo else 'real'} | required: {', '.join(required)}")
     reader = LatestFrameReader(args.source).start()
     seq = 0
-    card_was_seen = False
+    card_last_seen = float("-inf")
     try:
         while True:
             seq, frame = reader.read(seq)
@@ -249,9 +254,11 @@ def run(args) -> None:
                 from sentry.card import find_cards, without_card_faces
 
                 cards = find_cards(frame)
-                if cards and not card_was_seen:
+                now = time.monotonic()
+                if cards and now - card_last_seen > 3.0:  # log a card once, not every flicker
                     print("[credential] Credential card detected")
-                card_was_seen = bool(cards)
+                if cards:
+                    card_last_seen = now
                 if cards:  # the photo printed on a credential is not a person
                     found.persons = without_card_faces(found.persons, cards)
             observations = assign_ppe(found.persons, found.ppe, required, rule, frame.shape[0])

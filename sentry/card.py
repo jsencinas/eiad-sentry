@@ -169,6 +169,15 @@ def crop_region(
     return Crop(x1, y1, x2, y2, sx, sy)
 
 
+def too_close(card: Box, frame_width: float, max_fraction: float = 0.5) -> bool:
+    """True if the card is so close that it is out of the fixed-focus lens's range.
+
+    A card read well at about 40 % of the frame's width (about 30 cm away);
+    at 75 % it was too blurred to read.
+    """
+    return card.width > max_fraction * frame_width
+
+
 def without_card_faces(persons: Sequence[Person], cards: Sequence[Box], inside: float = 0.6) -> list[Person]:
     """Drop "people" that are mostly inside a card: the photo printed on the credential."""
 
