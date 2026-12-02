@@ -35,6 +35,7 @@
 #include <ESPmDNS.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
+#include "img_converters.h"
 #include <atomic>
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
@@ -77,8 +78,8 @@ static bool canCapture = false;  // full-resolution stills need PSRAM and hardwa
 static const framesize_t STREAM_SIZE = FRAMESIZE_VGA;   // 640x480
 static const framesize_t CAPTURE_SIZE = FRAMESIZE_UXGA; // 1600x1200
 static const int CAPTURE_JPEG_QUALITY = 8;              // sharper text; a still can be bigger
-static const int SETTLE_MIN_FRAMES = 3;   // full-size frames to drop at least (exposure adapting)
-static const int SETTLE_MAX_FRAMES = 10;  // then take the still anyway
+static const int SETTLE_MAX_FRAMES = 15;  // full-size frames to wait at most (~2 s), then take it anyway
+static const int TARGET_LUMA = 85;        // 0-255: bright enough to read (the stream sits around 120)
 
 // Written by the HTTP server task, read by loop() for the stats line.
 static std::atomic<uint32_t> framesSent{0};
@@ -315,20 +316,44 @@ static void flushFrames(int count) {
   }
 }
 
-// After the switch to 1600x1200, auto-exposure takes a few frames to adapt
-// (the first stills came out nearly black). Frames are dropped until their
-// JPEG size, which grows with brightness, changes by less than 10 %.
-static camera_fb_t *settledStill() {
-  size_t previous = 0;
-  int fullSize = 0;
+// Mean brightness (0-255) of a JPEG frame, decoded at 1/8 size (200x150, a
+// few tens of ms). -1 if it cannot be decoded.
+static int meanLuma(camera_fb_t *fb) {
+  static uint8_t *small = nullptr;  // 200 x 150 RGB565, reused
+  const size_t w = fb->width / 8, h = fb->height / 8;
+  if (!small) small = (uint8_t *)ps_malloc(200 * 150 * 2);
+  if (!small || w * h > 200 * 150) return -1;
+  jpgSetRgb565BE(false);  // little-endian: read back as uint16_t
+  if (!jpg2rgb565(fb->buf, fb->len, small, JPG_SCALE_8X)) return -1;
+  const uint16_t *px = (const uint16_t *)small;
+  uint32_t sum = 0, n = 0;
+  for (size_t i = 0; i < w * h; i += 3, n++) {
+    uint16_t c = px[i];
+    uint32_t r = ((c >> 11) & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31;
+    sum += (r * 2 + g * 5 + b) / 8;
+  }
+  return n ? (int)(sum / n) : -1;
+}
+
+// After the switch to 1600x1200, auto-exposure takes a while to adapt: the
+// first stills came out at a fifth of the stream's brightness, and their
+// JPEG size gave no hint (a dark frame is just as steady). So each frame's
+// real brightness is measured, and the still is taken once it is bright
+// enough or has stopped getting brighter.
+static camera_fb_t *settledStill(int *lumaOut) {
+  int previous = -1, fullSize = 0, flat = 0;
   for (int i = 0; i < SETTLE_MAX_FRAMES + 2; i++) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) return nullptr;
     if (fb->width == 1600) {
       fullSize++;
-      bool steady = previous && fb->len * 10 >= previous * 9 && fb->len * 10 <= previous * 11;
-      if ((fullSize >= SETTLE_MIN_FRAMES && steady) || fullSize >= SETTLE_MAX_FRAMES) return fb;
-      previous = fb->len;
+      int luma = meanLuma(fb);
+      *lumaOut = luma;
+      flat = (previous >= 0 && luma <= previous + 2) ? flat + 1 : 0;
+      bool bright = fullSize >= 2 && luma >= TARGET_LUMA;
+      bool converged = fullSize >= 4 && flat >= 2;  // no brighter for two frames
+      if (bright || converged || luma < 0 || fullSize >= SETTLE_MAX_FRAMES) return fb;
+      previous = luma;
     }
     esp_camera_fb_return(fb);
   }
@@ -352,7 +377,8 @@ static esp_err_t captureHandler(httpd_req_t *req) {
   sensor_t *s = esp_camera_sensor_get();
   s->set_framesize(s, CAPTURE_SIZE);
   s->set_quality(s, CAPTURE_JPEG_QUALITY);
-  camera_fb_t *fb = settledStill();
+  int luma = -1;
+  camera_fb_t *fb = settledStill(&luma);
   uint8_t *copy = nullptr;
   size_t len = 0;
   uint16_t width = 0, height = 0;
@@ -376,10 +402,13 @@ static esp_err_t captureHandler(httpd_req_t *req) {
     httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Still capture failed");
     return ESP_FAIL;
   }
-  Serial.printf("Still %ux%u, %u KB, camera paused %u ms\n", width, height, (unsigned)(len / 1024),
-                (unsigned)(millis() - start));
+  Serial.printf("Still %ux%u, %u KB, brightness %d, camera paused %u ms\n", width, height,
+                (unsigned)(len / 1024), luma, (unsigned)(millis() - start));
   httpd_resp_set_type(req, "image/jpeg");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  char lumaText[8];  // lives until httpd_resp_send below
+  snprintf(lumaText, sizeof(lumaText), "%d", luma);
+  httpd_resp_set_hdr(req, "X-Brightness", lumaText);  // lets the Pi log and check it
   esp_err_t res = httpd_resp_send(req, (const char *)copy, len);
   free(copy);
   return res;
