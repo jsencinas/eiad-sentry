@@ -161,10 +161,12 @@ def update_identities(
         if still is None:
             credential_reader.submit(frame.copy(), found.persons)
         else:
-            from sentry.card import too_close
+            from sentry.card import too_close, too_far
 
-            # A card too close to the lens is out of focus: wait until it moves back.
-            readable = [c for c in cards if not too_close(c, frame.shape[1])]
+            # Out of the lens's focus, or too small to read: wait until it is moved
+            # (the live view tells the person which way).
+            readable = [c for c in cards
+                        if not too_close(c, frame.shape[1]) and not too_far(c, frame.shape[1])]
             card = trigger.update(readable)
             if card is not None:
                 credential_reader.submit_job(still(card, frame), found.persons)

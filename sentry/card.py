@@ -231,13 +231,22 @@ def crop_region(
     return Crop(x1, y1, x2, y2, sx, sy)
 
 
-def too_close(card: Box, frame_width: float, max_fraction: float = 0.5) -> bool:
-    """True if the card is so close that it is out of the fixed-focus lens's range.
+# The camera's lens was refocused for cards held about 20 cm away: a card
+# filling 35-60 % of the frame's width read sharply (the matrícula at OCR
+# confidence 1.00), one at 70 % was blurred, and at under 30 % its digits
+# were too small (6 read as 8).
+CARD_MIN_FRACTION = 0.3
+CARD_MAX_FRACTION = 0.65
 
-    A card read well at about 40 % of the frame's width (about 30 cm away);
-    at 75 % it was too blurred to read.
-    """
+
+def too_close(card: Box, frame_width: float, max_fraction: float = CARD_MAX_FRACTION) -> bool:
+    """True if the card is closer than the fixed-focus lens can focus."""
     return card.width > max_fraction * frame_width
+
+
+def too_far(card: Box, frame_width: float, min_fraction: float = CARD_MIN_FRACTION) -> bool:
+    """True if the card is too small in the frame to read its matrícula."""
+    return card.width < min_fraction * frame_width
 
 
 def without_card_faces(persons: Sequence[Person], cards: Sequence[Box], inside: float = 0.6) -> list[Person]:

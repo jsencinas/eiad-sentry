@@ -37,17 +37,20 @@ def _label(img, text: str, x: int, y: int, color) -> None:
 WAITING_TEXT = "Muestre su credencial"
 CARD_TEXT = "Credencial detectada, mantengala quieta"
 CARD_TOO_CLOSE_TEXT = "Credencial detectada, alejela un poco"
+CARD_TOO_FAR_TEXT = "Credencial detectada, acerquela un poco"
 CARD_READ_TEXT = "Credencial leida, puede retirarla"
 CARD_UNREGISTERED_TEXT = "Matricula {} no registrada"
 
 
-def card_text(too_close: bool, read: bool, unregistered: str | None = None) -> str:
+def card_text(too_close: bool, read: bool, unregistered: str | None = None, too_far: bool = False) -> str:
     """What to tell the person holding a card."""
     if unregistered:
         return CARD_UNREGISTERED_TEXT.format(unregistered)
     if read:
         return CARD_READ_TEXT
-    return CARD_TOO_CLOSE_TEXT if too_close else CARD_TEXT
+    if too_close:
+        return CARD_TOO_CLOSE_TEXT
+    return CARD_TOO_FAR_TEXT if too_far else CARD_TEXT
 
 
 def person_text(
@@ -103,9 +106,9 @@ def annotate(
         text = person_text(result, p.track_id, names.get(p.track_id), is_waiting)
         _label(img, text, int(b.x1), int(b.y1), color)
     for b in cards:
-        from sentry.card import too_close
+        from sentry.card import too_close, too_far
 
-        text = card_text(too_close(b, img.shape[1]), card_read, unregistered)
+        text = card_text(too_close(b, img.shape[1]), card_read, unregistered, too_far(b, img.shape[1]))
         cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), CARD_COLOR, 2)
         _label(img, text, max(0, min(int(b.x1), img.shape[1] - 300)), min(int(b.y2) + 18, img.shape[0] - 20), CARD_COLOR)
     if header:

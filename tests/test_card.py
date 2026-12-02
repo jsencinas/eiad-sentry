@@ -103,7 +103,15 @@ def test_a_card_filling_most_of_the_frame_is_too_close():
     from sentry.card import too_close
 
     assert not too_close(Box(100, 100, 290, 220), 480)  # 40 % of the width: readable
+    assert not too_close(Box(100, 100, 388, 280), 480)  # 60 %: sharp since the lens was refocused
     assert too_close(Box(60, 100, 420, 330), 480)  # 75 %: out of focus
+
+
+def test_a_small_card_is_too_far_to_read():
+    from sentry.card import too_far
+
+    assert too_far(Box(100, 100, 220, 175), 480)  # 25 %: digits too small
+    assert not too_far(Box(100, 100, 290, 220), 480)  # 40 %
 
 
 def test_card_corners_start_top_left_with_the_long_side_on_top():

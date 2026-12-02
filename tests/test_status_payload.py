@@ -31,6 +31,9 @@ def test_the_card_message_tells_the_person_what_to_do():
     assert card_text(too_close=False, read=False) == CARD_TEXT
     assert card_text(too_close=True, read=False) == CARD_TOO_CLOSE_TEXT
     assert card_text(too_close=True, read=True) == CARD_READ_TEXT
+    from sentry.output import CARD_TOO_FAR_TEXT
+
+    assert card_text(too_close=False, read=False, too_far=True) == CARD_TOO_FAR_TEXT
 
 
 def test_an_unregistered_matricula_is_shown():

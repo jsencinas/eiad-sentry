@@ -76,6 +76,12 @@ def test_no_still_while_the_card_is_too_close_to_focus():
     assert reader.jobs == []
 
 
+def test_no_still_while_the_card_is_too_far_to_read():
+    reader = FakeReader()
+    step(reader, Trigger(fire=True), still=lambda card, frame: "job", cards=[Box(100, 100, 200, 160)])
+    assert reader.jobs == []
+
+
 class ReadingReader(FakeReader):
     """Returns the same OCR read of a card every time it is asked."""
 
