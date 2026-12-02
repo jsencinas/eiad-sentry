@@ -280,6 +280,7 @@ def run(args) -> None:
                 owners(found.persons, found.ppe, rule),
                 header=f"{found.inference_ms:.0f} ms",
                 waiting=waiting, names=names, cards=cards,
+                card_read=bool(cards and results and not waiting),
             )
             # PPE is only judged once the person is identified.
             alerts({t: r for t, r in results.items() if t not in waiting}, annotated)

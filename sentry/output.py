@@ -37,6 +37,14 @@ def _label(img, text: str, x: int, y: int, color) -> None:
 WAITING_TEXT = "Muestre su credencial"
 CARD_TEXT = "Credencial detectada, mantengala quieta"
 CARD_TOO_CLOSE_TEXT = "Credencial detectada, alejela un poco"
+CARD_READ_TEXT = "Credencial leida, puede retirarla"
+
+
+def card_text(too_close: bool, read: bool) -> str:
+    """What to tell the person holding a card."""
+    if read:
+        return CARD_READ_TEXT
+    return CARD_TOO_CLOSE_TEXT if too_close else CARD_TEXT
 
 
 def person_text(
@@ -63,12 +71,14 @@ def annotate(
     waiting: Collection[int] = (),
     names: Mapping[int, str] | None = None,
     cards: Sequence = (),
+    card_read: bool = False,
 ):
     """Return a copy of `frame` with people, PPE and verdicts drawn on it.
 
     People in `waiting` still have to show their credential; `names` maps
     identified people to their matrícula. `cards` are credential cards seen
-    in the frame (boxes), marked with a message.
+    in the frame (boxes), marked with a message; `card_read` once the
+    credential has been read (everyone in view is identified).
     """
     names = names or {}
     img = frame.copy()
@@ -91,7 +101,7 @@ def annotate(
     for b in cards:
         from sentry.card import too_close
 
-        text = CARD_TOO_CLOSE_TEXT if too_close(b, img.shape[1]) else CARD_TEXT
+        text = card_text(too_close(b, img.shape[1]), card_read)
         cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), CARD_COLOR, 2)
         _label(img, text, max(0, min(int(b.x1), img.shape[1] - 300)), min(int(b.y2) + 18, img.shape[0] - 20), CARD_COLOR)
     if header:
