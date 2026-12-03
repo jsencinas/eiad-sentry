@@ -203,8 +203,13 @@ class IdentityTracker:
     _rejected: tuple[str, float] | None = field(default=None, repr=False)
 
     def note_name(self, track_id: int, name: str) -> None:
-        """A name read from the card this track holds (kept until they are identified or leave)."""
-        self._names[track_id] = name
+        """A name read from the card this track holds (kept until they are identified or leave).
+
+        OCR sometimes cuts a name short, so the longest one read is kept: it is
+        the one saved for a student registered without a name.
+        """
+        if len(name) > len(self._names.get(track_id, "")):
+            self._names[track_id] = name
 
     def name_of(self, track_id: int) -> str | None:
         return self._names.get(track_id)

@@ -349,3 +349,11 @@ def test_identify_sets_the_identity_and_drops_pending_reads():
     assert tracker.identities == {1: "A01234567"}
     assert tracker.needs_credential([1, 2]) == [2]
     assert tracker.add_reads({1: [("A07654321", 0.9)] * 3}) == {}  # already identified
+
+
+def test_the_fullest_name_read_from_the_card_is_kept():
+    # OCR sometimes cuts the name short; the name saved for the student must be the full one.
+    ids = IdentityTracker()
+    for read in ("Ana Sofía Ramírez Torres", "Ana Sofía Ram", "Ana Sofía Ramírez"):
+        ids.note_name(1, read)
+    assert ids.name_of(1) == "Ana Sofía Ramírez Torres"
