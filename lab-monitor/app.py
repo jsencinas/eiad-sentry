@@ -157,7 +157,7 @@ def deteccion():
     that is not registered, or null.
     """
     estado = consulta("""
-        SELECT cantidad_personas, sin_lentes, sin_bata, sin_credencial, proteccion,
+        SELECT cantidad_personas, sin_bata, sin_credencial, proteccion,
                deteccion_estado, ultima_deteccion,
                CASE WHEN no_registrada_en > now() - make_interval(secs => %s)
                     THEN no_registrada END AS credencial_no_registrada
@@ -177,9 +177,9 @@ def deteccion():
 
 @app.get("/api/incidencias")
 def incidencias():
-    """Latest PPE alerts: when, who (or which tracked person), what was missing."""
+    """Latest PPE alerts (no lab coat): when and who (or which tracked person)."""
     return jsonify(consulta("""
-        SELECT i.id, i.creado, i.track_id, i.falta_lentes, i.falta_bata, i.faltante,
+        SELECT i.id, i.creado, i.track_id, i.falta_bata, i.faltante,
                i.foto IS NOT NULL AS tiene_foto,
                COALESCE(p.nombre, p.matricula) AS persona
         FROM public.incidencias i
@@ -208,10 +208,10 @@ def epp():
     """What the people in front of the camera lack, read from the database.
 
     JSON by default; ?formato=texto returns only the text ("OK",
-    "Falta: lentes de seguridad", ...), handy for an ESP32 or a display.
+    "Falta: bata", ...), handy for an ESP32 or a display.
     """
     fila = consulta("""
-        SELECT cantidad_personas, sin_lentes, sin_bata, sin_credencial, deteccion_estado
+        SELECT cantidad_personas, sin_bata, sin_credencial, deteccion_estado
         FROM public.estado_laboratorio
         WHERE id = 1
     """, uno=True)

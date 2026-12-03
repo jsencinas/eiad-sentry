@@ -309,7 +309,6 @@ h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;font-stretch:125%;letter-spa
           <b id="people">0</b>
         </div>
         <ul class="missing" aria-label="Equipo que falta ahora">
-          <li id="noGlassesRow">Sin lentes de seguridad <b id="noGlasses">0</b></li>
           <li id="noCoatRow">Sin bata <b id="noCoat">0</b></li>
           <li id="noIdRow">Sin credencial <b id="noId">0</b></li>
         </ul>
@@ -388,7 +387,6 @@ async function refresh() {
   $('status').textContent = noSignal ? 'Sin señal' : 'Sistema activo';
 
   $('people').textContent = noSignal ? '–' : people.length;
-  count('noGlasses', people.filter(p => p.missing.includes('glasses')).length);
   count('noCoat', people.filter(p => p.missing.includes('coat')).length);
   count('noId', people.filter(p => p.verdict === 'SIN_CREDENCIAL').length);
 

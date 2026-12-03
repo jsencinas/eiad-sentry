@@ -76,9 +76,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--db-map",
-        metavar="ITEM=glasses|coat",
-        help='which database item each required item stands for, e.g. "cell phone=glasses" '
-        "(items called glasses or coat map to themselves)",
+        metavar="ITEM=coat",
+        help='which database item the required item stands for, e.g. "cell phone=coat" '
+        "(an item called coat maps to itself)",
     )
     return p
 

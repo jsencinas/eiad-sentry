@@ -176,7 +176,6 @@ tr:first-child td{border-top:0}
           <b id="people">0</b>
         </div>
         <ul class="missing" aria-label="Equipo que falta ahora">
-          <li id="noGlassesRow">Sin lentes de seguridad <b id="noGlasses">0</b></li>
           <li id="noCoatRow">Sin bata <b id="noCoat">0</b></li>
           <li id="noIdRow">Sin credencial <b id="noId">0</b></li>
         </ul>
@@ -370,9 +369,7 @@ async function cargarDeteccion() {
     const sinSenal = !d || d.deteccion_estado === "SIN_SENAL";
 
     $("people").textContent = sinSenal ? "–" : d.cantidad_personas;
-    $("noGlasses").textContent = sinSenal ? "–" : d.sin_lentes;
     $("noCoat").textContent = sinSenal ? "–" : d.sin_bata;
-    $("noGlassesRow").classList.toggle("bad", !sinSenal && d.sin_lentes > 0);
     $("noCoatRow").classList.toggle("bad", !sinSenal && d.sin_bata > 0);
     $("noId").textContent = sinSenal ? "–" : (d.sin_credencial ?? 0);
     $("noIdRow").classList.toggle("bad", !sinSenal && d.sin_credencial > 0);

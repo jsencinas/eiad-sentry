@@ -2,14 +2,14 @@
 
 Two tables of the lab-monitor dashboard (migration 004) are written:
 
-- ``incidencias``: one row per alert, saying what the person was missing
-  (safety glasses, lab coat or both) and where the photo was saved.
+- ``incidencias``: one row per alert (the person was not wearing a lab coat)
+  and where the photo was saved.
 - ``estado_laboratorio`` (row 1): how many people are in view and how many
-  lack each item, refreshed every few seconds and whenever it changes.
+  lack a lab coat, refreshed every few seconds and whenever it changes.
 
-The database only knows two items, ``glasses`` and ``coat``. In demo mode the
-detector checks stand-in objects (e.g. "cell phone"), so each required item
-is mapped to one of them with ``--db-map "cell phone=glasses"``.
+The database only knows one item, ``coat`` (migration 008 removed safety
+glasses). In demo mode the detector checks a stand-in object (e.g. "cell
+phone"), so it is mapped to the coat with ``--db-map "cell phone=coat"``.
 
 All database work happens in a background thread: a slow or unreachable
 database never delays detection, and failed writes are retried.
@@ -26,11 +26,11 @@ from typing import Callable, Collection, Mapping, Sequence
 
 from sentry.smoothing import PersonResult, Verdict
 
-DB_ITEMS = ("glasses", "coat")
+DB_ITEMS = ("coat",)
 
 INSERT_INCIDENT = """
-    INSERT INTO public.incidencias (track_id, falta_lentes, falta_bata, foto, matricula)
-    VALUES (%s, %s, %s, %s, (SELECT matricula FROM public.personas WHERE matricula = %s))
+    INSERT INTO public.incidencias (track_id, falta_bata, foto, matricula)
+    VALUES (%s, %s, %s, (SELECT matricula FROM public.personas WHERE matricula = %s))
 """
 
 # Credential check (migrations 005-006): registered students, by matrícula, and their entries.
@@ -52,7 +52,6 @@ UPDATE_LIVE = """
     SET personas = %s,
         proteccion = %s,
         cantidad_personas = %s,
-        sin_lentes = %s,
         sin_bata = %s,
         deteccion_estado = %s,
         ultima_deteccion = CASE WHEN %s THEN now() ELSE ultima_deteccion END
@@ -66,10 +65,8 @@ UPDATE_LIVE_WITH_CREDENTIALS = UPDATE_LIVE.replace(
 def parse_db_map(text: str | None, required: Sequence[str]) -> dict[str, tuple[str, ...]]:
     """Map each required detector item to the database items it stands for.
 
-    `text` is "item=glasses,other=coat"; "item=glasses+coat" makes one demo
-    object stand for both (a person without it lacks glasses and coat).
-    Items already called glasses or coat map to themselves. Every required
-    item must end up mapped.
+    `text` is "item=coat". An item already called coat maps to itself.
+    Every required item must end up mapped.
     """
     mapping = {item: (item,) for item in required if item in DB_ITEMS}
     for pair in (text or "").split(","):
@@ -77,7 +74,7 @@ def parse_db_map(text: str | None, required: Sequence[str]) -> dict[str, tuple[s
             continue
         item, sep, target = (s.strip() for s in pair.partition("="))
         if not sep or not item or not target:
-            raise ValueError(f'--db-map: "{pair.strip()}" should look like "item=glasses"')
+            raise ValueError(f'--db-map: "{pair.strip()}" should look like "item=coat"')
         targets = tuple(dict.fromkeys(t.strip() for t in target.split("+")))
         bad = [t for t in targets if t not in DB_ITEMS]
         if bad:
@@ -89,7 +86,7 @@ def parse_db_map(text: str | None, required: Sequence[str]) -> dict[str, tuple[s
     if unmapped:
         raise ValueError(
             f"--db-map: say which database item {', '.join(repr(i) for i in unmapped)} "
-            f'stands for, e.g. --db-map "{unmapped[0]}=glasses"'
+            f'stands for, e.g. --db-map "{unmapped[0]}=coat"'
         )
     return mapping
 
@@ -99,7 +96,6 @@ class LiveState:
     """One row of estado_laboratorio, as written by the detector."""
 
     people: int
-    without_glasses: int
     without_coat: int
     protected: bool  # people in view and every one of them is OK
     status: str  # CONFIRMADA, PENDIENTE or SIN_SENAL
@@ -110,7 +106,6 @@ class LiveState:
             self.people > 0,
             self.protected,
             self.people,
-            self.without_glasses,
             self.without_coat,
             self.status,
             self.people > 0,  # refresh ultima_deteccion only when someone is seen
@@ -118,7 +113,7 @@ class LiveState:
         return values + (self.without_credential,) if credentials else values
 
 
-NO_SIGNAL = LiveState(0, 0, 0, False, "SIN_SENAL")
+NO_SIGNAL = LiveState(0, 0, False, "SIN_SENAL")
 
 
 def missing_db_items(missing: Sequence[str], item_map: Mapping[str, Sequence[str]]) -> set[str]:
@@ -146,7 +141,6 @@ def live_state(
         status = "CONFIRMADA"
     return LiveState(
         people=len(results),
-        without_glasses=sum("glasses" in m for m in lacking),
         without_coat=sum("coat" in m for m in lacking),
         protected=bool(results) and not waiting and all(v is Verdict.OK for v in verdicts),
         status=status,
@@ -159,7 +153,7 @@ def incident_params(track_id: int, missing: Sequence[str], item_map: Mapping[str
     lacking = missing_db_items(missing, item_map)
     if not lacking:
         return None
-    return (track_id, "glasses" in lacking, "coat" in lacking, str(photo) if photo else None)
+    return (track_id, "coat" in lacking, str(photo) if photo else None)
 
 
 def _psycopg_connect(dsn: str):
