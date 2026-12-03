@@ -8,8 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lab-monitor"))
 from epp import estado_epp  # noqa: E402
 
 
-def fila(personas=1, sin_lentes=0, sin_bata=0, estado="CONFIRMADA", sin_credencial=0):
-    return {"cantidad_personas": personas, "sin_lentes": sin_lentes, "sin_bata": sin_bata,
+def fila(personas=1, sin_bata=0, estado="CONFIRMADA", sin_credencial=0):
+    return {"cantidad_personas": personas, "sin_bata": sin_bata,
             "sin_credencial": sin_credencial, "deteccion_estado": estado}
 
 
@@ -17,9 +17,8 @@ def fila(personas=1, sin_lentes=0, sin_bata=0, estado="CONFIRMADA", sin_credenci
     "row, texto",
     [
         (fila(), "OK"),
-        (fila(sin_lentes=1), "Falta: lentes de seguridad"),
         (fila(sin_bata=1), "Falta: bata"),
-        (fila(personas=2, sin_lentes=1, sin_bata=1), "Falta: lentes de seguridad y bata"),
+        (fila(personas=2, sin_bata=2), "Falta: bata"),
         (fila(personas=0), "OK"),
         (fila(estado="PENDIENTE"), "OK"),
     ],
@@ -36,7 +35,7 @@ def test_no_signal_is_never_reported_as_ok():
 def test_details_come_with_the_text():
     assert estado_epp(fila(personas=3, sin_bata=2)) == {
         "texto": "Falta: bata", "estado": "FALTA", "personas": 3,
-        "falta_lentes": False, "falta_bata": True,
+        "falta_bata": True,
     }
 
 

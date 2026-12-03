@@ -132,30 +132,48 @@ A Google Coral USB Accelerator runs the model about 6x faster than the Pi's CPU 
 
 ## Lab-monitor database
 
-With `--db`, the detector writes to the lab-monitor dashboard's PostgreSQL database. It needs migration `004_faltantes_y_permisos.sql` from the `lab-monitor` branch, and `pip install "psycopg[binary]"`.
+With `--db`, the detector writes to the lab-monitor dashboard's PostgreSQL database. It needs the migrations in `lab-monitor/migrations` up to `008_solo_bata.sql`, and `pip install "psycopg[binary]"`.
 
 ```bash
 python ppe_detector.py --demo --require "cell phone" --source http://ESP32_IP/stream --save-dir out \
-    --db postgresql:///lab_monitor --db-map "cell phone=glasses+coat"
+    --db postgresql:///lab_monitor --db-map "cell phone=coat"
 ```
 
 | Table | What the detector writes |
 |---|---|
-| `incidencias` | One row per alert: `falta_lentes`, `falta_bata`, the readable `faltante` text, the photo path and the person's track number |
-| `estado_laboratorio` | Live state every 2 s and on every change: people in view (`cantidad_personas`), how many lack glasses (`sin_lentes`) or a coat (`sin_bata`), and `deteccion_estado`. If no frames arrive for 5 s, or the detector stops, it becomes `SIN_SENAL` |
+| `incidencias` | One row per alert (no lab coat): `falta_bata`, the readable `faltante` text, the photo path and the person's track number |
+| `estado_laboratorio` | Live state every 2 s and on every change: people in view (`cantidad_personas`), how many lack a lab coat (`sin_bata`), and `deteccion_estado`. If no frames arrive for 5 s, or the detector stops, it becomes `SIN_SENAL` |
 
-The database only knows two items, safety glasses and lab coat. The real model's `glasses` and `coat` map to them by themselves. In demo mode, `--db-map` says which one each substitute object stands for. `glasses+coat` makes one object stand for both: a person without it lacks safety glasses and a lab coat.
+The database only knows one item, the lab coat (safety glasses were removed in migration 008). The model's `coat` maps to it by itself. In demo mode, `--db-map` says that the substitute object stands for the coat.
 
 Database writes happen in a background thread: if the database is slow or down, detection carries on, alerts wait in a queue, and writing resumes when it is back (`[db] Writing again`).
 
 `postgresql:///lab_monitor` connects through the local socket as your own user, who must be a member of the `lab_monitor` role.
+
+## Credential check
+
+With `--credential`, each person must show their Tec credential before their PPE is checked. Until then they are labeled **Muestre su credencial**. OCR reads the printed matrícula (`A0`/`L0` + 7 digits) near that person. It takes two matching reads to identify them, so a single misread never does. With `--db`, one read is enough when that matrícula is registered in `personas`: a misread is almost never another registered student's matrícula, and unregistered misreads are ignored next to a registered read.
+
+- **Full-resolution stills:** the 640x480 stream is too coarse to read a matrícula. The detector looks for the credential's blue, card-shaped area in each frame. Once a card is held still for half a second, it fetches one 1600x1200 still (the live view says "Tomando foto, no la mueva" until it has arrived) from the camera (`http://CAMERA_IP:81/capture`, firmware in `CAM/`) and reads only the card's area. The stream pauses for about a second per still; a dark still is retaken (up to three), and a card closer than about 30 cm (wider than half the frame) is labeled "alejela un poco" and not photographed. `--capture-url URL` sets another still URL; `--capture-url none` reads the stream frames instead (for webcams and video files, the default).
+- **Speed:** OCR runs on the Pi's CPU in a background thread, about 1 s per image, only while someone is waiting. The Coral keeps doing detection meanwhile.
+- **Holding the card:** show the side with the matrícula to the camera, still, about 30 cm away (closer is out of focus), for 2–3 seconds.
+- **The photo on the card** is not taken for a second person.
+- **`--credential-debug`** prints what OCR reads and saves the last image it read as `credential_last.jpg` in `--save-dir`. It also times each step: every `[credential]` line carries the time to the millisecond, each still says how long it took to download, each read says how long the image and OCR took, and an identification says how many seconds passed since the card was first seen.
+- **With `--db`:** the student is found or created in `personas` by matrícula, the entry is opened in `accesos`, and it is closed when they leave the frame. Their incidents carry their `persona_id`, and `estado_laboratorio.sin_credencial` counts who is still waiting. Needs migration `005_credenciales.sql`.
+
+Install the OCR engine in the venv without its GUI OpenCV dependency, which clashes with `opencv-python-headless`:
+
+```bash
+pip install onnxruntime pyclipper shapely pyyaml omegaconf colorlog tqdm requests six pillow
+pip install --no-deps rapidocr
+```
 
 ## Arguments
 
 ```
 python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--require OBJECTS] [--model WEIGHTS]
     [--conf 0.4] [--imgsz 640] [--save-dir out] [--cooldown 10] [--show]
-    [--web] [--web-host HOST] [--web-port 8082] [--db DSN] [--db-map ITEM=glasses|coat|glasses+coat]
+    [--web] [--web-host HOST] [--web-port 8082] [--credential [--capture-url URL|none] [--credential-debug]] [--db DSN] [--db-map ITEM=coat]
     [--window 15] [--min-samples 5] [--stats-interval 5]
 ```
 
@@ -175,7 +193,7 @@ python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--requi
 | `--web-host` | Tailscale IP | Address the viewer listens on |
 | `--web-port` | `8082` | Viewer port (8081 is the simulator, 81 the ESP32-CAM) |
 | `--db` | off | Write alerts and the live state to the lab-monitor database |
-| `--db-map` | none | Demo: which database item (`glasses`, `coat`, or both: `glasses+coat`) each substitute object stands for |
+| `--db-map` | none | Demo: the substitute object that stands for the lab coat (`ITEM=coat`) |
 | `--window` | `15` | Frames in the majority vote window |
 | `--min-samples` | `5` | Samples needed before deciding |
 | `--stats-interval` | `5` | Seconds between stats lines |

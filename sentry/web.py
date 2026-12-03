@@ -1,10 +1,14 @@
 """Live web viewer: the annotated stream as MJPEG, viewable in any browser.
 
 Routes:
-    /              HTML page with the live video and the current verdicts
+    /              the entrance page for students: the live video, what to do
+                   next, and a field to type their matrícula
     /stream        multipart MJPEG of the annotated frames
     /snapshot.jpg  latest annotated frame
     /status.json   latest verdicts and stats
+    POST /identify type the matrícula of a person waiting for a credential
+                   (JSON {"id": track ID, "matricula": "..."}), for when the card
+                   cannot be read
 
 The video shows students, so by default the server only listens on the Pi's
 Tailscale address (reachable only from your own Tailscale devices), never on
@@ -17,6 +21,7 @@ import ipaddress
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -52,6 +57,24 @@ def resolve_host(requested: str | None) -> str:
     return "127.0.0.1"
 
 
+class TypedIdentity:
+    """A matrícula typed in the page, waiting for the detector loop to check it."""
+
+    def __init__(self, track_id: int, text: str) -> None:
+        self.track_id = track_id
+        self.text = text
+        self.result: tuple[bool, str] | None = None
+        self._done = threading.Event()
+
+    def answer(self, accepted: bool, message: str) -> None:
+        self.result = (accepted, message)
+        self._done.set()
+
+    def wait(self, timeout: float) -> tuple[bool, str] | None:
+        self._done.wait(timeout)
+        return self.result
+
+
 class FrameHub:
     """Latest annotated frame shared between the detector and the HTTP clients.
 
@@ -70,7 +93,10 @@ class FrameHub:
         self._seq = 0
         self._clients = 0
         self._status: dict = {}
+        self._status_at: float | None = None
+        self._clock = time.monotonic
         self._closed = False
+        self._typed: list[TypedIdentity] = []
 
     def _cv2_encode(self, frame) -> bytes | None:
         import cv2  # lazy: keeps this module importable without OpenCV
@@ -90,6 +116,7 @@ class FrameHub:
             frame_id = self._frame_id
             if status is not None:
                 self._status = status
+                self._status_at = self._clock()
             watched = self._clients > 0
         jpeg = self._encoder(frame) if watched else None
         with self._cond:
@@ -113,8 +140,10 @@ class FrameHub:
         return jpeg
 
     def status(self) -> dict:
+        """The latest status, with `age`: seconds since it was published (None: never)."""
         with self._cond:
-            return dict(self._status)
+            age = None if self._status_at is None else round(self._clock() - self._status_at, 1)
+            return {**self._status, "age": age}
 
     def wait_next(self, last_seq: int, timeout: float = 5.0) -> tuple[int, bytes | None]:
         with self._cond:
@@ -129,6 +158,27 @@ class FrameHub:
         with self._cond:
             self._clients -= 1
 
+    def type_identity(self, track_id: int, text: str, timeout: float = 5.0) -> tuple[bool, str] | None:
+        """Hand a typed matrícula to the detector loop and wait for its answer (None: no answer)."""
+        request = TypedIdentity(track_id, text)
+        with self._cond:
+            self._typed.append(request)
+        result = request.wait(timeout)
+        if result is None:
+            with self._cond:  # not taken in time: drop it, so it cannot apply after the page said so
+                taken = request not in self._typed
+                if not taken:
+                    self._typed.remove(request)
+            if taken:  # the loop is handling it right now: its answer is a moment away
+                result = request.wait(timeout)
+        return result
+
+    def typed_identities(self) -> list[TypedIdentity]:
+        """The typed matrículas not handled yet (the detector loop answers each one)."""
+        with self._cond:
+            typed, self._typed = self._typed, []
+        return typed
+
     def close(self) -> None:
         with self._cond:
             self._closed = True
@@ -139,45 +189,249 @@ class FrameHub:
         return self._closed
 
 
-PAGE = """<!doctype html>
-<html lang="en">
+PAGE = """<!DOCTYPE html>
+<html lang="es">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sentry live</title>
+<title>Entrada al laboratorio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
 <style>
-  body { margin: 0; font: 15px system-ui, sans-serif; background: #111; color: #eee; }
-  main { max-width: 960px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  img { width: 100%; height: auto; background: #000; border-radius: 6px; display: block; }
-  #stats { color: #aaa; margin: 8px 0; }
-  ul { list-style: none; padding: 0; margin: 0; }
-  li { padding: 6px 10px; margin: 4px 0; border-radius: 4px; background: #222; }
-  .OK { border-left: 4px solid #3c3; } .MISSING { border-left: 4px solid #e33; }
-  .UNVERIFIABLE { border-left: 4px solid #eb0; } .PENDING { border-left: 4px solid #888; }
+/* Same look as the lab-monitor dashboard (lab-monitor/static/index.html), without its admin controls. */
+:root{
+  color-scheme:dark;
+  --paper:#1A2120;
+  --surface:#232C2A;
+  --raise:#2C3734;
+  --ink:#E7EDEA;
+  --muted:#9CABA5;
+  --line:#35413D;
+  --safe:#22A874;
+  --hazard:#F2B705;
+  --tape:#141917;
+  --stop:#F0544D;
+  --frame:var(--safe);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0}
+html{background:var(--paper)}
+body{min-height:100vh;background:var(--paper);color:var(--ink);font:400 16px/1.5 Archivo,system-ui,sans-serif;padding:28px 24px 48px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:disabled{cursor:not-allowed;opacity:.55}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+[hidden]{display:none!important}
+
+.wrap{max-width:1160px;margin:0 auto}
+
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;font-stretch:125%;letter-spacing:-.01em;line-height:1.1}
+.status{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;padding:7px 14px 7px 12px;border-radius:99px;background:var(--surface);border:1px solid var(--line)}
+.status::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--frame)}
+.status.lost::before{background:var(--stop)}
+
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}
+.frame{width:min(100%,calc((100vh - 330px) * 4 / 3));min-width:min(100%,420px);justify-self:center}
+.cam{position:relative;aspect-ratio:4/3;width:100%;background:#0C100F;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;display:block}
+.ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#C9D1CD;max-width:42ch;margin:auto}
+.ph svg{width:44px;height:44px;opacity:.7}
+.ph strong{color:#fff;font-weight:600;font-size:17px}
+
+.rail{background:var(--surface);border:1px solid var(--line);border-radius:18px;display:flex;flex-direction:column}
+.rail>*+*{border-top:1px solid var(--line)}
+.block{padding:20px}
+.count{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.count b{font-size:56px;font-weight:700;font-stretch:110%;line-height:1;font-variant-numeric:tabular-nums}
+.count span{color:var(--muted)}
+.people-block{display:flex;flex-direction:column;gap:14px}
+.missing{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+.missing li{display:flex;justify-content:space-between;gap:12px;color:var(--muted)}
+.missing b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.missing li.bad,.missing li.bad b{color:var(--hazard)}
+.signal{font-size:14px;color:var(--muted)}
+.signal.lost{color:var(--stop)}
+.read{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:#163D2E;border-left:4px solid var(--safe)}
+.read strong{font-weight:700;font-size:17px}
+.read span{color:#BFE3D2;font-variant-numeric:tabular-nums}
+.read.warn{background:#3D3416;border-left-color:var(--hazard)}
+.read.warn span{color:#EBDDB0}
+
+.manual{margin-top:30px}
+.manual h2{font-size:18px;font-weight:700;margin-bottom:4px}
+.sum{color:var(--muted);margin-bottom:12px}
+.reg{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.reg label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+.reg input{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-weight:400;font-size:16px}
+.reg #matricula{width:14ch;text-transform:uppercase;font-variant-numeric:tabular-nums}
+.reg .who{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+.reg .who div{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:var(--paper);font-weight:600}
+.chip[aria-pressed="true"]{background:var(--hazard);border-color:var(--hazard);color:var(--tape)}
+.btn{padding:10px 18px;border-radius:10px;background:var(--ink);color:var(--paper);font-weight:600}
+.reg .msg{flex-basis:100%;font-size:14px;color:var(--muted)}
+.reg .msg.err{color:var(--stop)}
+.reg .msg.ok{color:var(--safe)}
+
+@media (max-width:880px){
+  body{padding:16px 16px 40px}
+  .stage{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important}
+}
 </style>
 </head>
 <body>
-<main>
-  <h1>Sentry: PPE detection (live)</h1>
-  <img src="/stream" alt="Live annotated stream">
-  <div id="stats"></div>
-  <ul id="people"></ul>
-</main>
+<div class="wrap">
+
+  <header class="top">
+    <h1>Entrada al laboratorio</h1>
+    <span class="status" id="status" role="status">Conectando…</span>
+  </header>
+
+  <section class="stage">
+    <div class="frame">
+      <div class="cam">
+        <img id="camImg" src="/stream" alt="Cámara de la entrada con la detección del equipo">
+        <div class="ph" id="camPh" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <strong>La cámara no envía imagen</strong>
+          <span>Avise al responsable del laboratorio.</span>
+        </div>
+      </div>
+    </div>
+
+    <aside class="rail">
+      <div class="block people-block">
+        <div class="count">
+          <span>Personas en cámara</span>
+          <b id="people">0</b>
+        </div>
+        <ul class="missing" aria-label="Equipo que falta ahora">
+          <li id="noCoatRow">Sin bata <b id="noCoat">0</b></li>
+          <li id="noIdRow">Sin credencial <b id="noId">0</b></li>
+        </ul>
+        <div class="read warn" id="notice" role="status" hidden>
+          <strong id="noticeTitle"></strong>
+          <span id="noticeText"></span>
+        </div>
+        <span class="signal" id="signal" role="status"></span>
+      </div>
+    </aside>
+  </section>
+
+  <section class="manual">
+    <h2>¿Su credencial no se lee?</h2>
+    <p class="sum">Escriba su matrícula mientras está frente a la cámara.</p>
+    <form class="reg" id="typed">
+      <div class="who" id="who" hidden>
+        Su número en la imagen
+        <div id="whoChips"></div>
+      </div>
+      <label>Matrícula
+        <input id="matricula" maxlength="12" placeholder="A01234567" autocomplete="off" disabled>
+      </label>
+      <button class="btn" id="send" disabled>Registrar matrícula</button>
+      <span class="msg" id="msg" role="status">Colóquese frente a la cámara para escribir su matrícula.</span>
+    </form>
+  </section>
+</div>
+
 <script>
-async function refresh() {
-  try {
-    const s = await (await fetch('/status.json', {cache: 'no-store'})).json();
-    document.getElementById('stats').textContent = s.stats || '';
-    const ul = document.getElementById('people');
-    ul.replaceChildren(...(s.people || []).map(p => {
-      const li = document.createElement('li');
-      li.className = p.verdict;
-      li.textContent = '#' + p.id + '  ' + p.verdict + (p.missing.length ? ': ' + p.missing.join(', ') : '');
-      return li;
-    }));
-  } catch (e) { /* detector restarting */ }
+const $ = id => document.getElementById(id);
+let chosen = null, waiting = [], typedNotice = null;
+
+function lost(s) { return s.age === null || s.age > 5; }
+
+function notice(s) {
+  if (typedNotice) return typedNotice;
+  if (s.unregistered) return ['warn', 'Matrícula no registrada', s.unregistered];
+  if (s.taking_photo) return ['warn', 'Tomando foto', 'No mueva la credencial'];
+  if (s.card_seen && waiting.length) return ['warn', 'Credencial detectada', 'Manténgala quieta'];
+  if (waiting.length) return ['warn', 'Muestre su credencial', 'De frente a la cámara, con la matrícula visible'];
+  if (s.entrance === 'PASS') return ['ok', 'Puede pasar', 'Credencial aceptada y bata puesta'];
+  if (s.entrance === 'MISSING') return ['warn', 'Póngase la bata', 'Credencial aceptada, pero no lleva la bata'];
+  if (s.entrance === 'CHECKING') return ['warn', 'Credencial aceptada', 'Revisando la bata, no se mueva'];
+  return null;
 }
+
+function updateWho() {
+  if (!waiting.includes(chosen)) chosen = waiting.length === 1 ? waiting[0] : null;
+  $('who').hidden = waiting.length < 2;
+  $('whoChips').replaceChildren(...waiting.map(id => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = '#' + id;
+    b.setAttribute('aria-pressed', String(id === chosen));
+    b.onclick = () => { chosen = id; updateWho(); };
+    return b;
+  }));
+  $('matricula').disabled = !waiting.length;
+  $('send').disabled = !waiting.length || chosen === null;
+  if (!$('msg').classList.contains('ok') && !$('msg').classList.contains('err')) {
+    $('msg').textContent = !waiting.length ? 'Colóquese frente a la cámara para escribir su matrícula.'
+        : chosen === null ? 'Elija su número en la imagen.' : 'A0 o L0 seguida de 7 dígitos.';
+  }
+}
+
+function count(id, n) {
+  $(id).textContent = n;
+  $(id + 'Row').classList.toggle('bad', n > 0);
+}
+
+async function refresh() {
+  let s;
+  try { s = await (await fetch('/status.json', {cache: 'no-store'})).json(); }
+  catch (e) { s = {age: null}; }
+  const noSignal = lost(s), people = noSignal ? [] : (s.people || []);
+
+  $('camPh').hidden = !noSignal;
+  $('status').classList.toggle('lost', noSignal);
+  $('status').textContent = noSignal ? 'Sin señal' : 'Sistema activo';
+
+  $('people').textContent = noSignal ? '–' : people.length;
+  count('noCoat', people.filter(p => p.missing.includes('coat')).length);
+  count('noId', people.filter(p => p.verdict === 'SIN_CREDENCIAL').length);
+
+  const next = people.filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => p.id);
+  if (next.join() !== waiting.join()) { waiting = next; updateWho(); }
+
+  const n = noSignal ? null : notice(s);
+  $('notice').hidden = !n;
+  if (n) {
+    $('notice').className = n[0] === 'ok' ? 'read' : 'read warn';
+    $('noticeTitle').textContent = n[1];
+    $('noticeText').textContent = n[2];
+  }
+  const sig = $('signal');
+  sig.classList.toggle('lost', noSignal);
+  sig.textContent = noSignal ? 'La cámara no envía imagen: avise al responsable'
+      : people.some(p => p.verdict === 'PENDING') ? 'Verificando el equipo…' : '';
+}
+
+$('typed').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (chosen === null) return;
+  const msg = $('msg');
+  $('send').disabled = true;
+  try {
+    const r = await fetch('/identify', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({id: chosen, matricula: $('matricula').value})});
+    const a = await r.json();
+    msg.className = 'msg ' + (a.ok ? 'ok' : 'err');
+    msg.textContent = a.message;
+    if (a.ok) {
+      $('matricula').value = '';
+      typedNotice = ['ok', 'Matrícula registrada', 'Ahora se revisa la bata'];
+    }
+  } catch (err) {
+    msg.className = 'msg err';
+    msg.textContent = 'El detector no respondió. Intente de nuevo.';
+  }
+  setTimeout(() => { msg.className = 'msg'; typedNotice = null; updateWho(); }, 6000);
+  updateWho();
+  refresh();
+});
 setInterval(refresh, 1000); refresh();
 </script>
 </body>
@@ -211,6 +465,28 @@ def make_handler(hub: FrameHub) -> type[BaseHTTPRequestHandler]:
                 self._stream()
             else:
                 self._send(404, "text/plain", b"Not found\n")
+
+        def do_POST(self) -> None:  # noqa: N802 (http.server API)
+            if self.path.split("?", 1)[0] != "/identify":
+                self._send(404, "text/plain", b"Not found\n")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 1024:
+                    raise ValueError("bad length")
+                body = json.loads(self.rfile.read(length))
+                track_id, text = int(body["id"]), str(body["matricula"])
+            except (ValueError, KeyError, TypeError):
+                self._answer(400, False, "Petición no válida")
+                return
+            result = hub.type_identity(track_id, text)
+            if result is None:
+                self._answer(503, False, "El detector no respondió (¿está en marcha con --credential?)")
+            else:
+                self._answer(200 if result[0] else 422, *result)
+
+        def _answer(self, code: int, ok: bool, message: str) -> None:
+            self._send(code, "application/json", json.dumps({"ok": ok, "message": message}).encode())
 
         def _stream(self) -> None:
             self.send_response(200)
