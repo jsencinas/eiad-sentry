@@ -124,6 +124,18 @@ def assign_reads(reads: Iterable[TextRead], persons: Sequence[Person]) -> dict[i
     return out
 
 
+_TYPED = re.compile(r"[AL]0[0-9]{7}")
+
+
+def typed_matricula(text: str) -> str | None:
+    """A matrícula typed by hand, normalized ("a0 1234-567" -> "A01234567"), or None if it is not one.
+
+    Unlike OCR text, nothing is guessed: letters are not taken for digits.
+    """
+    compact = re.sub(r"[\s\-.]", "", text.upper())
+    return compact if _TYPED.fullmatch(compact) else None
+
+
 def _words(name: str) -> list[str]:
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     return [w for w in re.split(r"[^a-z]+", plain) if len(w) >= 3]
@@ -243,6 +255,11 @@ class IdentityTracker:
             self._pending.pop(p.track_id, None)
             moved[p.track_id] = old
         return moved
+
+    def identify(self, track_id: int, matricula: str) -> None:
+        """Identify a track directly (the matrícula was typed by hand, not read from the card)."""
+        self.identities[track_id] = matricula
+        self._pending.pop(track_id, None)
 
     def needs_credential(self, track_ids: Iterable[int]) -> list[int]:
         return [t for t in track_ids if t not in self.identities]

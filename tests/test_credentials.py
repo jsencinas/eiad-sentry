@@ -3,6 +3,7 @@ import pytest
 from sentry.association import Box, Person
 from sentry.credentials import (
     IdentityTracker, TextRead, assign_reads, check_read, find_matriculas, find_name, names_match,
+    typed_matricula,
 )
 
 
@@ -312,3 +313,26 @@ def test_names_are_compared_despite_ocr_mistakes(read, registered, same):
 def test_check_read_without_a_name():
     assert check_read("A01234565", None, ROSTER) == ("A01234565", False)
     assert check_read("A09999999", None, ROSTER) == ("A09999999", False)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("A01234567", "A01234567"),
+    (" a0 1234-567 ", "A01234567"),
+    ("L01234567", "L01234567"),
+    ("A0123456", None),        # one digit short
+    ("A012345678", None),      # one too many
+    ("AO1234567", None),       # typed by hand: an O is not taken for a 0
+    ("B01234567", None),
+    ("", None),
+])
+def test_typed_matricula(text, expected):
+    assert typed_matricula(text) == expected
+
+
+def test_identify_sets_the_identity_and_drops_pending_reads():
+    tracker = IdentityTracker()
+    tracker.add_reads({1: [("A07654321", 0.9)]})
+    tracker.identify(1, "A01234567")
+    assert tracker.identities == {1: "A01234567"}
+    assert tracker.needs_credential([1, 2]) == [2]
+    assert tracker.add_reads({1: [("A07654321", 0.9)] * 3}) == {}  # already identified

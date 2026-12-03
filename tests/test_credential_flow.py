@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from sentry.association import Box, Person
-from sentry.cli import update_identities
+from sentry.cli import identify_typed, update_identities
 from sentry.credentials import IdentityTracker, TextRead
 
 ALICE = Person(1, Box(0, 0, 300, 600))
@@ -171,3 +171,37 @@ def test_a_classmates_card_misread_by_one_digit_is_theirs():
     assert db.calls == [("identified", 1, "A01234566")]
 
 
+def test_a_typed_registered_matricula_identifies_the_person():
+    db = FakeDB({"A01234565": "Ana Sofía Ramírez Torres"})
+    identities = IdentityTracker(roster=db.roster)
+    ok, message = identify_typed(identities, db, 1, "a0 1234 565", waiting=[1])
+    assert ok and "A01234565" in message
+    assert identities.identities == {1: "A01234565"}
+    assert db.calls == [("identified", 1, "A01234565")]
+
+
+def test_a_typed_unregistered_matricula_is_refused():
+    db = FakeDB({"A01234565": "Ana Sofía Ramírez Torres"})
+    identities = IdentityTracker(roster=db.roster)
+    ok, message = identify_typed(identities, db, 1, "A07654321", waiting=[1])
+    assert not ok and "no registrada" in message
+    assert identities.identities == {} and db.calls == []
+
+
+def test_a_typed_matricula_must_look_like_one():
+    identities, db = IdentityTracker(), FakeDB(set())
+    ok, _ = identify_typed(identities, db, 1, "12345", waiting=[1])
+    assert not ok and identities.identities == {}
+
+
+def test_a_typed_matricula_only_for_someone_still_waiting():
+    db = FakeDB({"A01234565": None})
+    identities = IdentityTracker(roster=db.roster)
+    ok, _ = identify_typed(identities, db, 7, "A01234565", waiting=[1])
+    assert not ok and identities.identities == {} and db.calls == []
+
+
+def test_without_a_database_any_well_formed_matricula_is_accepted():
+    identities = IdentityTracker()
+    ok, _ = identify_typed(identities, None, 1, "A01234565", waiting=[1])
+    assert ok and identities.identities == {1: "A01234565"}

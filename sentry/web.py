@@ -5,6 +5,9 @@ Routes:
     /stream        multipart MJPEG of the annotated frames
     /snapshot.jpg  latest annotated frame
     /status.json   latest verdicts and stats
+    POST /identify type the matrícula of a person waiting for a credential
+                   (JSON {"id": track ID, "matricula": "..."}), for when the card
+                   cannot be read
 
 The video shows students, so by default the server only listens on the Pi's
 Tailscale address (reachable only from your own Tailscale devices), never on
@@ -52,6 +55,24 @@ def resolve_host(requested: str | None) -> str:
     return "127.0.0.1"
 
 
+class TypedIdentity:
+    """A matrícula typed in the page, waiting for the detector loop to check it."""
+
+    def __init__(self, track_id: int, text: str) -> None:
+        self.track_id = track_id
+        self.text = text
+        self.result: tuple[bool, str] | None = None
+        self._done = threading.Event()
+
+    def answer(self, accepted: bool, message: str) -> None:
+        self.result = (accepted, message)
+        self._done.set()
+
+    def wait(self, timeout: float) -> tuple[bool, str] | None:
+        self._done.wait(timeout)
+        return self.result
+
+
 class FrameHub:
     """Latest annotated frame shared between the detector and the HTTP clients.
 
@@ -71,6 +92,7 @@ class FrameHub:
         self._clients = 0
         self._status: dict = {}
         self._closed = False
+        self._typed: list[TypedIdentity] = []
 
     def _cv2_encode(self, frame) -> bytes | None:
         import cv2  # lazy: keeps this module importable without OpenCV
@@ -129,6 +151,27 @@ class FrameHub:
         with self._cond:
             self._clients -= 1
 
+    def type_identity(self, track_id: int, text: str, timeout: float = 5.0) -> tuple[bool, str] | None:
+        """Hand a typed matrícula to the detector loop and wait for its answer (None: no answer)."""
+        request = TypedIdentity(track_id, text)
+        with self._cond:
+            self._typed.append(request)
+        result = request.wait(timeout)
+        if result is None:
+            with self._cond:  # not taken in time: drop it, so it cannot apply after the page said so
+                taken = request not in self._typed
+                if not taken:
+                    self._typed.remove(request)
+            if taken:  # the loop is handling it right now: its answer is a moment away
+                result = request.wait(timeout)
+        return result
+
+    def typed_identities(self) -> list[TypedIdentity]:
+        """The typed matrículas not handled yet (the detector loop answers each one)."""
+        with self._cond:
+            typed, self._typed = self._typed, []
+        return typed
+
     def close(self) -> None:
         with self._cond:
             self._closed = True
@@ -157,6 +200,12 @@ PAGE = """<!doctype html>
   .UNVERIFIABLE { border-left: 4px solid #eb0; } .PENDING { border-left: 4px solid #888; }
   #card, #unknown { padding: 8px 10px; margin: 8px 0; border-radius: 4px; background: #0a4a8a; font-weight: 600; }
   #unknown { background: #6a5200; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; padding: 10px; background: #1c1c1c; border-radius: 6px; }
+  form label { color: #aaa; }
+  select, input, button { font: inherit; padding: 6px 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #eee; }
+  input { width: 11ch; text-transform: uppercase; }
+  button { background: #0a4a8a; border-color: #0a4a8a; cursor: pointer; }
+  #typed-msg { flex-basis: 100%; color: #aaa; } #typed-msg.ok { color: #6d6; } #typed-msg.bad { color: #f77; }
 </style>
 </head>
 <body>
@@ -167,6 +216,13 @@ PAGE = """<!doctype html>
   <div id="unknown" hidden></div>
   <div id="stats"></div>
   <ul id="people"></ul>
+  <form id="typed" hidden>
+    <label for="typed-id">Sin credencial legible:</label>
+    <select id="typed-id"></select>
+    <input id="typed-matricula" placeholder="A0XXXXXXX" maxlength="12" autocomplete="off" required>
+    <button type="submit">Registrar matrícula</button>
+    <div id="typed-msg"></div>
+  </form>
 </main>
 <script>
 async function refresh() {
@@ -186,8 +242,33 @@ async function refresh() {
       li.textContent = '#' + p.id + '  ' + p.verdict + (p.missing.length ? ': ' + p.missing.join(', ') : '');
       return li;
     }));
+    const waiting = (s.people || []).filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => String(p.id));
+    const form = document.getElementById('typed');
+    const select = document.getElementById('typed-id');
+    form.hidden = !waiting.length && !document.getElementById('typed-msg').textContent;
+    const chosen = select.value;
+    if (waiting.join() !== [...select.options].map(o => o.value).join()) {
+      select.replaceChildren(...waiting.map(id => new Option('#' + id, id)));
+      if (waiting.includes(chosen)) select.value = chosen;
+    }
   } catch (e) { /* detector restarting */ }
 }
+document.getElementById('typed').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('typed-msg');
+  const input = document.getElementById('typed-matricula');
+  const id = Number(document.getElementById('typed-id').value);
+  if (!id) { msg.className = 'bad'; msg.textContent = 'Nadie espera credencial'; return; }
+  try {
+    const r = await fetch('/identify', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({id, matricula: input.value})});
+    const answer = await r.json();
+    msg.className = answer.ok ? 'ok' : 'bad';
+    msg.textContent = answer.message;
+    if (answer.ok) input.value = '';
+  } catch (err) { msg.className = 'bad'; msg.textContent = 'Sin respuesta del detector'; }
+  setTimeout(() => { msg.textContent = ''; msg.className = ''; }, 8000);
+});
 setInterval(refresh, 1000); refresh();
 </script>
 </body>
@@ -221,6 +302,28 @@ def make_handler(hub: FrameHub) -> type[BaseHTTPRequestHandler]:
                 self._stream()
             else:
                 self._send(404, "text/plain", b"Not found\n")
+
+        def do_POST(self) -> None:  # noqa: N802 (http.server API)
+            if self.path.split("?", 1)[0] != "/identify":
+                self._send(404, "text/plain", b"Not found\n")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 1024:
+                    raise ValueError("bad length")
+                body = json.loads(self.rfile.read(length))
+                track_id, text = int(body["id"]), str(body["matricula"])
+            except (ValueError, KeyError, TypeError):
+                self._answer(400, False, "Petición no válida")
+                return
+            result = hub.type_identity(track_id, text)
+            if result is None:
+                self._answer(503, False, "El detector no respondió (¿está en marcha con --credential?)")
+            else:
+                self._answer(200 if result[0] else 422, *result)
+
+        def _answer(self, code: int, ok: bool, message: str) -> None:
+            self._send(code, "application/json", json.dumps({"ok": ok, "message": message}).encode())
 
         def _stream(self) -> None:
             self.send_response(200)

@@ -216,6 +216,30 @@ def update_identities(
     return waiting
 
 
+def identify_typed(identities, db, track_id: int, text: str, waiting) -> tuple[bool, str]:
+    """A matrícula typed in the web page for a person waiting to be identified: (accepted, message).
+
+    For when the card cannot be read. It goes through the same checks as a
+    read one: it must be registered (with --db) to be accepted.
+    """
+    from sentry.credentials import typed_matricula
+
+    matricula = typed_matricula(text)
+    if matricula is None:
+        return False, "Matrícula no válida: A0 o L0 seguido de 7 dígitos"
+    if track_id not in waiting:
+        return False, f"#{track_id} ya no espera credencial (salió de la cámara o ya fue identificado)"
+    if db is not None and not db.is_registered(matricula):
+        clog(f"[credential] #{track_id}: {matricula} typed, not registered")
+        return False, f"Matrícula {matricula} no registrada"
+    name = identities.roster().get(matricula) if identities.roster is not None else None
+    identities.identify(track_id, matricula)
+    clog(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else "") + ", typed by hand")
+    if db is not None:
+        db.identified(track_id, matricula, name)
+    return True, f"#{track_id} identificado como {matricula}" + (f" ({name})" if name else "")
+
+
 def run(args) -> None:
     import cv2
 
@@ -340,6 +364,10 @@ def run(args) -> None:
                     identities, credential_reader, smoother, results, found, frame, db,
                     debug=args.credential_debug, cards=cards, trigger=trigger, still=still,
                 )
+                if hub is not None:
+                    for request in hub.typed_identities():
+                        request.answer(*identify_typed(identities, db, request.track_id, request.text, waiting))
+                        waiting = identities.needs_credential(results)
             if db is not None:
                 db.live(results, unidentified=waiting)
 
