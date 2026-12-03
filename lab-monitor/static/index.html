@@ -204,7 +204,7 @@ tr:first-child td{border-top:0}
   </section>
 
   <nav class="tabs" role="tablist">
-    <button class="tab" id="btnLab" role="tab" aria-selected="true" aria-controls="lab" onclick="showTab('lab')">Laboratorio</button>
+    <button class="tab" id="btnLab" role="tab" aria-selected="true" aria-controls="lab" onclick="showTab('lab')">Entradas</button>
     <button class="tab" id="btnRep" role="tab" aria-selected="false" aria-controls="rep" onclick="showTab('rep')">Reportes</button>
     <button class="tab" id="btnEst" role="tab" aria-selected="false" aria-controls="est" onclick="showTab('est')">Estudiantes</button>
   </nav>
@@ -394,18 +394,18 @@ async function cargarDeteccion() {
         : "";
 }
 
-async function cargarPersonas() {
-    const datos = await api("/api/en-laboratorio");
+async function cargarEntradas() {
+    const datos = await api("/api/historial");
+    const hoy = new Date().toDateString();
+    const deHoy = datos.filter(p => new Date(p.entrada).toDateString() === hoy).length;
 
     $("labRows").replaceChildren();
-    $("labSum").textContent = datos.length === 1
-        ? "1 persona en el laboratorio"
-        : datos.length + " personas en el laboratorio";
+    $("labSum").textContent = deHoy === 1 ? "1 entrada hoy" : deHoy + " entradas hoy";
 
     datos.forEach(p => agregarFila("labRows", [p.nombre, formatoFecha(p.entrada)]));
 
     if (!datos.length) {
-        agregarFila("labRows", ["Nadie dentro ahora", "-"]);
+        agregarFila("labRows", ["Nadie ha entrado todavía", "-"]);
     }
 }
 
@@ -570,7 +570,7 @@ async function actualizar() {
         await Promise.all([
             cargarEstado(),
             cargarDeteccion(),
-            cargarPersonas()
+            cargarEntradas()
         ]);
 
         if ($("rep").classList.contains("open")) {

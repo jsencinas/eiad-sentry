@@ -34,18 +34,11 @@ def inicio():
     return send_from_directory("static", "index.html")
 
 
-@app.get("/api/en-laboratorio")
-def en_laboratorio():
-    return jsonify(consulta("""
-        SELECT COALESCE(p.nombre, p.matricula) AS nombre, a.entrada FROM accesos a
-        JOIN personas p ON p.matricula = a.matricula
-        WHERE a.salida IS NULL ORDER BY a.entrada"""))
-
-
 @app.get("/api/historial")
 def historial():
+    """Latest entries: who showed their credential and when (exits are not known)."""
     return jsonify(consulta("""
-        SELECT COALESCE(p.nombre, p.matricula) AS nombre, a.entrada, a.salida FROM accesos a
+        SELECT COALESCE(p.nombre, p.matricula) AS nombre, a.entrada FROM accesos a
         JOIN personas p ON p.matricula = a.matricula
         ORDER BY a.entrada DESC LIMIT 200"""))
 

@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--credential",
         action="store_true",
         help="identify each person by the matrícula on their Tec credential (OCR) before "
-        "checking their PPE; with --db, record their entry and exit",
+        "checking their PPE; with --db, record when they enter",
     )
     p.add_argument(
         "--credential-debug",

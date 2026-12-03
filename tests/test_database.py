@@ -303,36 +303,27 @@ def test_an_unregistered_credential_is_shown_on_the_dashboard():
     assert ("estado_laboratorio", ("A07654321",)) in db.writes
 
 
-def test_leaving_the_frame_closes_the_entry():
+def test_every_identification_records_an_entry_and_nothing_closes_it():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")
-    writer.step()
-    acceso_id = 101
     writer.departed(5)
-    writer.departed(5)  # a second report does nothing
+    writer.identified(9, "A01234567")  # back later, shows the credential again
     writer.step()
-    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", ("A01234567",)), ("accesos", (acceso_id,))]
+    writer.close()
+    assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", ("A01234567",))] * 2
 
 
-def test_a_rejoined_student_keeps_their_entry():
+def test_a_rejoined_student_keeps_their_incidents():
     writer, db, _, _ = make_writer(credentials=True)
     writer.identified(5, "A01234567")
     writer.rejoined(8, 5)
     writer.incident(8, ["coat"])
-    writer.departed(5)  # the old track: nothing to close any more
+    writer.departed(8)
+    writer.incident(8, ["coat"])  # a stale report after they left
     writer.step()
     assert [w for w in db.writes if w[0] == "accesos"] == [("accesos", ("A01234567",))]
     assert ("incidencias", (8, False, True, None, "A01234567")) in db.writes
-    writer.departed(8)
-    writer.step()
-    assert ("accesos", (101,)) in db.writes
-
-
-def test_stopping_the_detector_closes_open_entries():
-    writer, db, _, _ = make_writer(credentials=True)
-    writer.identified(5, "A01234567")
-    writer.close()
-    assert ("accesos", (101,)) in db.writes
+    assert ("incidencias", (8, False, True, None, None)) in db.writes
 
 
 def test_live_state_includes_the_waiting_count_only_with_credentials():

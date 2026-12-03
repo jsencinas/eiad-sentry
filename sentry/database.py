@@ -36,15 +36,13 @@ INSERT_INCIDENT = """
 # Credential check (migrations 005-006): registered students, by matrícula, and their entries.
 REGISTERED = "SELECT matricula, nombre FROM public.personas"
 FILL_NAME = "UPDATE public.personas SET nombre = %s WHERE matricula = %s AND nombre IS NULL"
-# Opens the student's entry, or returns the one still open (e.g. after a detector restart).
-# No row if the student is not registered (any more).
-OPEN_ACCESO = """
+# Records the student's entry (migration 007: entries only, the detector cannot
+# know when someone leaves the lab). No row if the student is not registered (any more).
+RECORD_ENTRY = """
     INSERT INTO public.accesos (matricula)
     SELECT matricula FROM public.personas WHERE matricula = %s
-    ON CONFLICT (matricula) WHERE salida IS NULL DO UPDATE SET entrada = public.accesos.entrada
     RETURNING id
 """
-CLOSE_ACCESO = "UPDATE public.accesos SET salida = now() WHERE id = %s AND salida IS NULL"
 UNREGISTERED = """
     UPDATE public.estado_laboratorio SET no_registrada = %s, no_registrada_en = now() WHERE id = 1
 """
@@ -175,7 +173,7 @@ def _psycopg_connect(dsn: str):
 class DatabaseWriter:
     """Queues incidents, identities and live-state updates and writes them from a thread.
 
-    With `credentials` (needs migrations 005-006), only students registered
+    With `credentials` (needs migrations 005-007), only students registered
     in personas are identified: the list is re-read every `roster_every`
     seconds (`is_registered`). Their entries go to accesos, their incidents
     carry their matrícula, and an empty name is filled in from the
@@ -208,7 +206,7 @@ class DatabaseWriter:
         self._log = log
         self._conn = None
         self._ops: queue.Queue[tuple] = queue.Queue(maxsize=1000)  # written in order
-        self._accesos: dict[int, tuple[str, int]] = {}  # track_id -> (matrícula, acceso_id)
+        self._students: dict[int, str] = {}  # track_id -> matrícula, for their incidents
         self._lock = threading.Lock()
         self._live: LiveState | None = None
         self._live_at = clock()
@@ -249,11 +247,11 @@ class DatabaseWriter:
         self._queue(("identified", track_id, (matricula, name)))
 
     def rejoined(self, track_id: int, old_track_id: int) -> None:
-        """A lost student came back as a new track: their open entry follows them."""
+        """A lost student came back as a new track: their later incidents are still theirs."""
         self._queue(("rejoined", track_id, old_track_id))
 
     def departed(self, track_id: int) -> None:
-        """An identified student left the frame: close their entry."""
+        """An identified student left the frame (no exit is recorded: they may still be in the lab)."""
         self._queue(("departed", track_id, None))
 
     def _queue(self, op: tuple) -> None:
@@ -276,8 +274,6 @@ class DatabaseWriter:
             self._thread.join(timeout)
         try:
             self._flush_ops()
-            for track_id in list(self._accesos):  # the detector stops: everyone's entry ends
-                self._apply(("departed", track_id, None))
             self._write_live(NO_SIGNAL)
         except Exception as e:  # noqa: BLE001 - shutting down anyway
             self._report(f"could not write the final state: {e}")
@@ -341,7 +337,7 @@ class DatabaseWriter:
         kind, track_id, data = op
         with self._cursor() as cur:
             if kind == "incident":
-                matricula = self._accesos.get(track_id, (None, None))[0]
+                matricula = self._students.get(track_id)
                 cur.execute(INSERT_INCIDENT, data + (matricula,))
             elif kind == "identified":
                 matricula, name = data
@@ -349,22 +345,18 @@ class DatabaseWriter:
                     cur.execute(FILL_NAME, (name, matricula))
                     if cur.rowcount:
                         self._log(f"[db] {matricula}: name read from the credential, {name}")
-                cur.execute(OPEN_ACCESO, (matricula,))
-                row = cur.fetchone()
-                if row is None:
+                cur.execute(RECORD_ENTRY, (matricula,))
+                if cur.fetchone() is None:
                     self._log(f"[db] {matricula} is not registered: no entry recorded")
                 else:
-                    self._accesos[track_id] = (matricula, row[0])
+                    self._students[track_id] = matricula
             elif kind == "unregistered":
                 cur.execute(UNREGISTERED, (data,))
             elif kind == "rejoined":
-                if data in self._accesos:
-                    self._accesos[track_id] = self._accesos.pop(data)
+                if data in self._students:
+                    self._students[track_id] = self._students.pop(data)
             elif kind == "departed":
-                entry = self._accesos.get(track_id)
-                if entry is not None:
-                    cur.execute(CLOSE_ACCESO, (entry[1],))
-                    del self._accesos[track_id]
+                self._students.pop(track_id, None)
 
     def _write_live(self, state: LiveState) -> None:
         sql = UPDATE_LIVE_WITH_CREDENTIALS if self.credentials else UPDATE_LIVE
