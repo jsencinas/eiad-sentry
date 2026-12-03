@@ -197,6 +197,9 @@ class IdentityTracker:
     _pending: dict[int, _Candidate] = field(default_factory=dict, repr=False)
     _last_seen: dict[int, tuple[Box, float]] = field(default_factory=dict, repr=False)
     _names: dict[int, str] = field(default_factory=dict, repr=False)
+    # Every track that has held a matrícula, to tell a flickering tracker from a real return.
+    _holders: dict[int, str] = field(default_factory=dict, repr=False)
+    _returned: set[int] = field(default_factory=set, repr=False)
     _rejected: tuple[str, float] | None = field(default=None, repr=False)
 
     def note_name(self, track_id: int, name: str) -> None:
@@ -237,6 +240,7 @@ class IdentityTracker:
             if t not in visible and t in self.identities and now - seen <= self.grace
         }
         moved = {}
+        self._returned = set()
         for p in persons:
             if p.track_id in self.identities or not lost:
                 continue
@@ -249,12 +253,19 @@ class IdentityTracker:
             old = min(lost, key=distance)
             if distance(old) > self.reach * lost[old].width:
                 continue
-            self.identities[p.track_id] = self.identities.pop(old)
+            matricula = self.identities.pop(old)
+            if self._holders.get(p.track_id) == matricula:
+                self._returned.add(p.track_id)
+            self.identities[p.track_id] = self._holders[p.track_id] = self._holders[old] = matricula
             self._last_seen[p.track_id] = (p.box, now)
             del self._last_seen[old], lost[old]
             self._pending.pop(p.track_id, None)
             moved[p.track_id] = old
         return moved
+
+    def returned(self, track_id: int) -> bool:
+        """True if the last rejoin gave `track_id` back an identity it already held (tracker flicker)."""
+        return track_id in self._returned
 
     def identify(self, track_id: int, matricula: str) -> None:
         """Identify a track directly (the matrícula was typed by hand, not read from the card)."""
@@ -313,6 +324,8 @@ class IdentityTracker:
             self._last_seen.pop(t, None)
         for t in [t for t in self._names if t not in still]:
             del self._names[t]
+        for t in [t for t in self._holders if t not in still]:
+            del self._holders[t]
         for t in [t for t in self._pending if t not in still]:
             del self._pending[t]
         return left

@@ -182,7 +182,8 @@ def update_identities(
             if db is not None:
                 db.identified(track_id, matricula, name)
     for track_id, old in identities.rejoin(found.persons).items():
-        clog(f"[credential] #{track_id} is #{old} ({identities.identities[track_id]}) again")
+        if not identities.returned(track_id):  # a flickering tracker would log this every frame
+            clog(f"[credential] #{track_id} is #{old} ({identities.identities[track_id]}) again")
         if db is not None:
             db.rejoined(track_id, old)
     for track_id, matricula in identities.forget_missing(smoother.tracked_ids).items():

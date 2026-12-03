@@ -199,6 +199,19 @@ def test_after_the_grace_period_a_new_track_needs_the_credential():
     assert moved == {} and ids.needs_credential([2]) == [2]
 
 
+def test_a_flickering_tracker_handoff_is_only_news_the_first_time():
+    # The tracker alternates two IDs on the same student, frame after frame.
+    clock = Clock()
+    ids = IdentityTracker(clock=clock)
+    identify(ids, {1: [("A01234567", SURE)]})
+    box = Box(100, 0, 300, 600)
+    ids.rejoin([Person(1, box)])
+    assert ids.rejoin([Person(2, box)]) == {2: 1} and not ids.returned(2)
+    assert ids.rejoin([Person(1, box)]) == {1: 2} and ids.returned(1)
+    assert ids.rejoin([Person(2, box)]) == {2: 1} and ids.returned(2)
+    assert ids.identities == {2: "A01234567"}
+
+
 def test_an_identified_student_still_in_view_is_not_handed_over():
     clock = Clock()
     ids = IdentityTracker(clock=clock)
