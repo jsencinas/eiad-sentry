@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Collection, Hashable, Mapping, Sequence
 
 import cv2
 
@@ -22,6 +22,7 @@ COLORS = {
     Verdict.PENDING: (170, 170, 170),
 }
 PPE_COLOR = (230, 160, 40)
+CARD_COLOR = (200, 120, 0)  # credential blue
 UNASSIGNED_COLOR = (120, 120, 120)
 
 
@@ -33,12 +34,42 @@ def _label(img, text: str, x: int, y: int, color) -> None:
     cv2.putText(img, text, (x + 2, y - base), font, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
 
-def person_text(result: PersonResult | None, track_id: int) -> str:
+WAITING_TEXT = "Muestre su credencial"
+CARD_TEXT = "Credencial detectada, mantengala quieta"
+CARD_TOO_CLOSE_TEXT = "Credencial detectada, alejela un poco"
+CARD_TOO_FAR_TEXT = "Credencial detectada, acerquela un poco"
+CARD_PHOTO_TEXT = "Tomando foto, no la mueva"
+CARD_READ_TEXT = "Credencial leida, puede retirarla"
+CARD_UNREGISTERED_TEXT = "Matricula {} no registrada"
+
+
+def card_text(
+    too_close: bool, read: bool, unregistered: str | None = None, too_far: bool = False, photo: bool = False
+) -> str:
+    """What to tell the person holding a card (`photo`: a still is being taken right now)."""
+    if unregistered:
+        return CARD_UNREGISTERED_TEXT.format(unregistered)
+    if read:
+        return CARD_READ_TEXT
+    if photo:
+        return CARD_PHOTO_TEXT
+    if too_close:
+        return CARD_TOO_CLOSE_TEXT
+    return CARD_TOO_FAR_TEXT if too_far else CARD_TEXT
+
+
+def person_text(
+    result: PersonResult | None, track_id: int, name: str | None = None, waiting: bool = False
+) -> str:
+    """Label for a person: "#3 A01234567 OK", "#3 MISSING: coat", "#3 Muestre su credencial"."""
+    who = f"#{track_id} {name}" if name else f"#{track_id}"
+    if waiting:
+        return f"{who} {WAITING_TEXT}"
     if result is None:
-        return f"#{track_id}"
+        return who
     if result.verdict is Verdict.MISSING:
-        return f"#{track_id} MISSING: {', '.join(result.missing)}"
-    return f"#{track_id} {result.verdict.value}"
+        return f"{who} MISSING: {', '.join(result.missing)}"
+    return f"{who} {result.verdict.value}"
 
 
 def annotate(
@@ -48,8 +79,21 @@ def annotate(
     results: Mapping[int, PersonResult],
     owners: Mapping[Detection, int | None],
     header: str = "",
+    waiting: Collection[int] = (),
+    names: Mapping[int, str] | None = None,
+    cards: Sequence = (),
+    card_read: bool = False,
+    taking_photo: bool = False,
+    unregistered: str | None = None,
 ):
-    """Return a copy of `frame` with people, PPE and verdicts drawn on it."""
+    """Return a copy of `frame` with people, PPE and verdicts drawn on it.
+
+    People in `waiting` still have to show their credential; `names` maps
+    identified people to their matrícula. `cards` are credential cards seen
+    in the frame (boxes), marked with a message; `card_read` once the
+    credential has been read (everyone in view is identified).
+    """
+    names = names or {}
     img = frame.copy()
     for det in ppe:
         b = det.box
@@ -58,10 +102,21 @@ def annotate(
         _label(img, f"{det.label} {det.conf:.2f}", int(b.x1), int(b.y1), color)
     for p in persons:
         result = results.get(p.track_id)
-        color = COLORS[result.verdict] if result else COLORS[Verdict.PENDING]
+        is_waiting = p.track_id in waiting
+        if is_waiting:
+            color = COLORS[Verdict.UNVERIFIABLE]
+        else:
+            color = COLORS[result.verdict] if result else COLORS[Verdict.PENDING]
         b = p.box
         cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), color, 2)
-        _label(img, person_text(result, p.track_id), int(b.x1), int(b.y1), color)
+        text = person_text(result, p.track_id, names.get(p.track_id), is_waiting)
+        _label(img, text, int(b.x1), int(b.y1), color)
+    for b in cards:
+        from sentry.card import too_close, too_far
+
+        text = card_text(too_close(b, img.shape[1]), card_read, unregistered, too_far(b, img.shape[1]), taking_photo)
+        cv2.rectangle(img, (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2)), CARD_COLOR, 2)
+        _label(img, text, max(0, min(int(b.x1), img.shape[1] - 300)), min(int(b.y2) + 18, img.shape[0] - 20), CARD_COLOR)
     if header:
         _label(img, header, 0, img.shape[0], (40, 40, 40))
     return img
@@ -89,15 +144,20 @@ def on_violation(person_id: int, missing: Sequence[str], frame, save_dir: Path |
 
 @dataclass
 class AlertDispatcher:
-    """Calls the violation hook for MISSING people, at most once per cooldown each."""
+    """Calls the violation hook for MISSING people, at most once per cooldown each.
+
+    `key` names the person behind a track ID (their matrícula once identified), so a
+    person the tracker renumbers keeps the same cooldown instead of starting a new one.
+    """
 
     cooldown: Cooldown
     save_dir: Path | None = None
     hook: Callable[..., object] = on_violation
+    key: Callable[[int], Hashable] = lambda track_id: track_id
 
     def __call__(self, results: Mapping[int, PersonResult], annotated_frame) -> None:
         for track_id, result in results.items():
-            if result.verdict is Verdict.MISSING and self.cooldown.ready(track_id):
+            if result.verdict is Verdict.MISSING and self.cooldown.ready(self.key(track_id)):
                 self.hook(track_id, list(result.missing), annotated_frame, self.save_dir)
 
 
