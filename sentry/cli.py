@@ -11,7 +11,7 @@ from sentry.association import CenterInBoxRule, assign_ppe, owners
 from sentry.classes import ClassNameError, class_ids
 from sentry.cooldown import Cooldown
 from sentry.logtime import log as clog
-from sentry.smoothing import Smoother
+from sentry.smoothing import Smoother, Verdict
 
 DEMO_MODEL = "yolov8n.pt"
 DEMO_DEFAULT_ITEM = "backpack"
@@ -100,6 +100,24 @@ def setup_demo(args):
     return detector, required, CenterInBoxRule()
 
 
+def entrance(results, waiting=()) -> str | None:
+    """May the identified people in view go in?
+
+    PASS once every identified person wears their PPE, MISSING if any of them
+    lacks something, CHECKING while the PPE is still being decided, None if
+    nobody is identified (people waiting for their credential get their own
+    messages).
+    """
+    verdicts = [r.verdict for t, r in results.items() if t not in waiting]
+    if not verdicts:
+        return None
+    if Verdict.MISSING in verdicts:
+        return "MISSING"
+    if all(v is Verdict.OK for v in verdicts):
+        return "PASS"
+    return "CHECKING"
+
+
 def status_payload(
     results, stats_line: str, waiting=(), card_seen=False, unregistered=None, taking_photo=False
 ) -> dict:
@@ -108,6 +126,7 @@ def status_payload(
         "card_seen": card_seen,
         "taking_photo": taking_photo,
         "unregistered": unregistered,
+        "entrance": entrance(results, waiting),
         "people": [
             {
                 "id": tid,

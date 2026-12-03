@@ -350,6 +350,9 @@ function notice(s) {
   if (s.taking_photo) return ['warn', 'Tomando foto', 'No mueva la credencial'];
   if (s.card_seen && waiting.length) return ['warn', 'Credencial detectada', 'Manténgala quieta'];
   if (waiting.length) return ['warn', 'Muestre su credencial', 'De frente a la cámara, con la matrícula visible'];
+  if (s.entrance === 'PASS') return ['ok', 'Puede pasar', 'Credencial aceptada y bata puesta'];
+  if (s.entrance === 'MISSING') return ['warn', 'Póngase la bata', 'Credencial aceptada, pero no lleva la bata'];
+  if (s.entrance === 'CHECKING') return ['warn', 'Credencial aceptada', 'Revisando la bata, no se mueva'];
   return null;
 }
 
@@ -419,7 +422,7 @@ $('typed').addEventListener('submit', async e => {
     msg.textContent = a.message;
     if (a.ok) {
       $('matricula').value = '';
-      typedNotice = ['ok', 'Matrícula registrada', 'Ya puede pasar si lleva su equipo'];
+      typedNotice = ['ok', 'Matrícula registrada', 'Ahora se revisa la bata'];
     }
   } catch (err) {
     msg.className = 'msg err';

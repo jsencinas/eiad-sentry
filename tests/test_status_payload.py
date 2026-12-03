@@ -55,3 +55,36 @@ def test_hold_still_while_the_photo_is_taken():
 def test_status_says_when_a_photo_is_being_taken():
     assert status_payload({}, "")["taking_photo"] is False
     assert status_payload({}, "", taking_photo=True)["taking_photo"] is True
+
+
+# --- may they go in? ----------------------------------------------------------
+
+
+def test_nobody_identified_yet_means_no_entrance_answer():
+    assert status_payload({}, "")["entrance"] is None
+    assert status_payload({1: result(1, Verdict.OK)}, "", waiting=[1])["entrance"] is None
+
+
+def test_an_identified_student_with_the_coat_may_go_in():
+    assert status_payload({1: result(1, Verdict.OK)}, "")["entrance"] == "PASS"
+
+
+def test_an_identified_student_without_the_coat_must_put_it_on():
+    assert status_payload({1: result(1, Verdict.MISSING, ["coat"])}, "")["entrance"] == "MISSING"
+
+
+def test_while_the_coat_is_being_checked_the_answer_waits():
+    assert status_payload({1: result(1, Verdict.PENDING)}, "")["entrance"] == "CHECKING"
+    assert status_payload({1: result(1, Verdict.UNVERIFIABLE)}, "")["entrance"] == "CHECKING"
+
+
+def test_with_several_students_one_without_the_coat_stops_the_pass():
+    results = {1: result(1, Verdict.OK), 2: result(2, Verdict.MISSING, ["coat"]), 3: result(3, Verdict.PENDING)}
+    assert status_payload(results, "")["entrance"] == "MISSING"
+    results = {1: result(1, Verdict.OK), 2: result(2, Verdict.PENDING)}
+    assert status_payload(results, "")["entrance"] == "CHECKING"
+
+
+def test_someone_still_waiting_does_not_hide_an_identified_students_answer():
+    results = {1: result(1, Verdict.OK), 2: result(2, Verdict.MISSING, ["coat"])}
+    assert status_payload(results, "", waiting=[2])["entrance"] == "PASS"
