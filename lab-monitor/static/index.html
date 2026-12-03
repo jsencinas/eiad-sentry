@@ -59,7 +59,7 @@ body[data-state="alert"] .status::before{background:var(--hazard);box-shadow:0 0
 .frame{width:min(100%,calc((100vh - 150px) * 4 / 3));min-width:min(100%,420px);justify-self:center}
 body[data-state="off"]{--frame:#4B5753}
 .cam{position:relative;aspect-ratio:4/3;width:100%;background:#0C100F;border-radius:14px;overflow:hidden;display:grid;place-items:center}
-.cam img{width:100%;height:100%;object-fit:contain;object-position:center;display:block}
+.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;display:block}
 .cam img[hidden]{display:none}
 .ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#C9D1CD;max-width:42ch;margin:auto}
 .ph[hidden]{display:none}
