@@ -101,9 +101,8 @@ def setup_demo(args):
 
 
 def status_payload(
-    results, stats_line: str, waiting=(), names=None, card_seen=False, unregistered=None, taking_photo=False
+    results, stats_line: str, waiting=(), card_seen=False, unregistered=None, taking_photo=False
 ) -> dict:
-    names = names or {}
     return {
         "stats": stats_line,
         "card_seen": card_seen,
@@ -114,7 +113,6 @@ def status_payload(
                 "id": tid,
                 "verdict": "SIN_CREDENCIAL" if tid in waiting else r.verdict.value,
                 "missing": [] if tid in waiting else list(r.missing),
-                "matricula": names.get(tid),
             }
             for tid, r in sorted(results.items())
         ],
@@ -237,7 +235,8 @@ def identify_typed(identities, db, track_id: int, text: str, waiting) -> tuple[b
     clog(f"[credential] #{track_id} identified as {matricula}" + (f" ({name})" if name else "") + ", typed by hand")
     if db is not None:
         db.identified(track_id, matricula, name)
-    return True, f"#{track_id} identificado como {matricula}" + (f" ({name})" if name else "")
+    # The page is for students: no name, so typing matrículas does not reveal who they belong to.
+    return True, f"Matrícula {matricula} registrada"
 
 
 def run(args) -> None:
@@ -386,7 +385,7 @@ def run(args) -> None:
             # PPE is only judged once the person is identified.
             alerts({t: r for t, r in results.items() if t not in waiting}, annotated)
             if hub is not None:
-                hub.publish(annotated, status_payload(results, stats.last_line, waiting, names, bool(cards), rejected, photo))
+                hub.publish(annotated, status_payload(results, stats.last_line, waiting, bool(cards), rejected, photo))
             if args.show:
                 try:
                     cv2.imshow("Sentry", annotated)

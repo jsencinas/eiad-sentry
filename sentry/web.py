@@ -1,7 +1,8 @@
 """Live web viewer: the annotated stream as MJPEG, viewable in any browser.
 
 Routes:
-    /              HTML page with the live video and the current verdicts
+    /              the entrance page for students: the live video, what to do
+                   next, and a field to type their matrícula
     /stream        multipart MJPEG of the annotated frames
     /snapshot.jpg  latest annotated frame
     /status.json   latest verdicts and stats
@@ -20,6 +21,7 @@ import ipaddress
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -91,6 +93,8 @@ class FrameHub:
         self._seq = 0
         self._clients = 0
         self._status: dict = {}
+        self._status_at: float | None = None
+        self._clock = time.monotonic
         self._closed = False
         self._typed: list[TypedIdentity] = []
 
@@ -112,6 +116,7 @@ class FrameHub:
             frame_id = self._frame_id
             if status is not None:
                 self._status = status
+                self._status_at = self._clock()
             watched = self._clients > 0
         jpeg = self._encoder(frame) if watched else None
         with self._cond:
@@ -135,8 +140,10 @@ class FrameHub:
         return jpeg
 
     def status(self) -> dict:
+        """The latest status, with `age`: seconds since it was published (None: never)."""
         with self._cond:
-            return dict(self._status)
+            age = None if self._status_at is None else round(self._clock() - self._status_at, 1)
+            return {**self._status, "age": age}
 
     def wait_next(self, last_seq: int, timeout: float = 5.0) -> tuple[int, bytes | None]:
         with self._cond:
@@ -183,91 +190,161 @@ class FrameHub:
 
 
 PAGE = """<!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sentry live</title>
+<title>Entrada al laboratorio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 <style>
-  body { margin: 0; font: 15px system-ui, sans-serif; background: #111; color: #eee; }
-  main { max-width: 960px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  img { width: 100%; height: auto; background: #000; border-radius: 6px; display: block; }
-  #stats { color: #aaa; margin: 8px 0; }
-  ul { list-style: none; padding: 0; margin: 0; }
-  li { padding: 6px 10px; margin: 4px 0; border-radius: 4px; background: #222; }
-  .OK { border-left: 4px solid #3c3; } .MISSING { border-left: 4px solid #e33; }
-  .UNVERIFIABLE { border-left: 4px solid #eb0; } .PENDING { border-left: 4px solid #888; }
-  #card, #unknown { padding: 8px 10px; margin: 8px 0; border-radius: 4px; background: #0a4a8a; font-weight: 600; }
-  #unknown { background: #6a5200; }
-  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; padding: 10px; background: #1c1c1c; border-radius: 6px; }
-  form label { color: #aaa; }
-  select, input, button { font: inherit; padding: 6px 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #eee; }
-  input { width: 11ch; text-transform: uppercase; }
-  button { background: #0a4a8a; border-color: #0a4a8a; cursor: pointer; }
-  #typed-msg { flex-basis: 100%; color: #aaa; } #typed-msg.ok { color: #6d6; } #typed-msg.bad { color: #f77; }
+  :root {
+    --page: #e6eaee; --panel: #ffffff; --ink: #18232e; --muted: #5b6875; --line: #c9d1d9;
+    --ok: #1d7f45; --wait: #b26a00; --bad: #c0262d; --info: #1f5fa8;
+    --state: var(--info);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 18px/1.4 "Atkinson Hyperlegible", system-ui, sans-serif;
+    display: grid; grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .view { min-height: 0; padding: 16px 16px 0; display: flex; justify-content: center; }
+  .frame {
+    position: relative; height: 100%; max-width: 100%; aspect-ratio: 3 / 4;
+    background: #000; border-radius: 10px 10px 0 0; overflow: hidden;
+  }
+  .frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .frame p {
+    position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 24px;
+    color: #c9d1d9; text-align: center;
+  }
+  [hidden] { display: none !important; }
+  .panel {
+    background: var(--panel); border-top: 8px solid var(--state);
+    padding: 18px 16px 22px; transition: border-color .3s;
+  }
+  .inner { max-width: 760px; margin: 0 auto; }
+  #status { margin: 0; font-size: clamp(26px, 4.5vw, 40px); font-weight: 700; line-height: 1.15; color: var(--state); }
+  #hint { margin: 6px 0 0; color: var(--muted); min-height: 1.4em; }
+  form { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  form > label { display: block; font-weight: 700; margin-bottom: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  input {
+    flex: 1 1 12ch; min-width: 0; font: inherit; font-size: 26px; letter-spacing: .08em;
+    padding: 10px 14px; border: 2px solid var(--line); border-radius: 8px; color: var(--ink);
+    text-transform: uppercase; font-variant-numeric: tabular-nums;
+  }
+  input::placeholder { color: #a3adb7; letter-spacing: .08em; }
+  button {
+    font: inherit; font-weight: 700; padding: 10px 22px; border-radius: 8px; border: 2px solid var(--ink);
+    background: var(--ink); color: #fff; cursor: pointer;
+  }
+  button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+  #who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--muted); }
+  #who button { background: var(--panel); color: var(--ink); padding: 6px 16px; }
+  #who button[aria-pressed="true"] { background: var(--wait); border-color: var(--wait); color: #fff; }
+  @media (max-height: 560px) { .panel { padding-top: 10px; } form { margin-top: 10px; padding-top: 10px; } }
+  @media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
 </style>
 </head>
 <body>
-<main>
-  <h1>Sentry: PPE detection (live)</h1>
-  <img src="/stream" alt="Live annotated stream">
-  <div id="card" hidden>Credencial detectada, mantengala quieta</div>
-  <div id="unknown" hidden></div>
-  <div id="stats"></div>
-  <ul id="people"></ul>
-  <form id="typed" hidden>
-    <label for="typed-id">Sin credencial legible:</label>
-    <select id="typed-id"></select>
-    <input id="typed-matricula" placeholder="A0XXXXXXX" maxlength="12" autocomplete="off" required>
-    <button type="submit">Registrar matrícula</button>
-    <div id="typed-msg"></div>
-  </form>
+<main class="view">
+  <div class="frame">
+    <img id="cam" src="/stream" alt="Cámara de la entrada con la detección del equipo">
+    <p id="nocam" hidden>La cámara no envía imagen</p>
+  </div>
 </main>
+<section class="panel" aria-live="polite">
+  <div class="inner">
+    <p id="status">Conectando con la cámara…</p>
+    <p id="hint"></p>
+    <form id="typed">
+      <label for="matricula">¿Su credencial no se lee? Escriba su matrícula</label>
+      <div id="who" hidden></div>
+      <div class="row">
+        <input id="matricula" placeholder="A01234567" maxlength="12" autocomplete="off" inputmode="text" disabled>
+        <button id="send" type="submit" disabled>Registrar</button>
+      </div>
+    </form>
+  </div>
+</section>
 <script>
-async function refresh() {
-  try {
-    const s = await (await fetch('/status.json', {cache: 'no-store'})).json();
-    document.getElementById('stats').textContent = s.stats || '';
-    const card = document.getElementById('card');
-    card.hidden = !(s.card_seen || s.taking_photo) || !!s.unregistered;
-    card.textContent = s.taking_photo ? 'Tomando foto, no la mueva' : 'Credencial detectada, manténgala quieta';
-    const unknown = document.getElementById('unknown');
-    unknown.hidden = !s.unregistered;
-    unknown.textContent = s.unregistered ? 'Matrícula ' + s.unregistered + ' no registrada' : '';
-    const ul = document.getElementById('people');
-    ul.replaceChildren(...(s.people || []).map(p => {
-      const li = document.createElement('li');
-      li.className = p.verdict;
-      li.textContent = '#' + p.id + '  ' + p.verdict + (p.missing.length ? ': ' + p.missing.join(', ') : '');
-      return li;
-    }));
-    const waiting = (s.people || []).filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => String(p.id));
-    const form = document.getElementById('typed');
-    const select = document.getElementById('typed-id');
-    form.hidden = !waiting.length && !document.getElementById('typed-msg').textContent;
-    const chosen = select.value;
-    if (waiting.join() !== [...select.options].map(o => o.value).join()) {
-      select.replaceChildren(...waiting.map(id => new Option('#' + id, id)));
-      if (waiting.includes(chosen)) select.value = chosen;
-    }
-  } catch (e) { /* detector restarting */ }
+const ITEMS = {coat: 'bata', glasses: 'lentes de seguridad', boots: 'botas'};
+const $ = id => document.getElementById(id);
+let chosen = null, waiting = [], reply = null;
+
+function state(s) {
+  if (s.age === null || s.age > 5) return ['bad', 'La cámara no envía imagen', 'Avise al responsable del laboratorio.'];
+  if (reply) return reply;
+  if (s.unregistered) return ['bad', 'Matrícula ' + s.unregistered + ' no registrada', 'Pida al responsable que la registre.'];
+  if (s.taking_photo) return ['info', 'Tomando foto, no mueva la credencial', ''];
+  if (s.card_seen) return ['info', 'Credencial detectada, manténgala quieta', ''];
+  const people = s.people || [];
+  if (waiting.length) return ['wait', 'Muestre su credencial a la cámara', 'Sosténgala de frente, con la matrícula visible.'];
+  const missing = [...new Set(people.flatMap(p => p.missing))];
+  if (missing.length) return ['bad', 'Falta: ' + missing.map(m => ITEMS[m] || m).join(', '), 'Póngase el equipo antes de entrar.'];
+  if (people.some(p => p.verdict === 'PENDING')) return ['info', 'Verificando el equipo…', ''];
+  if (people.length) return ['ok', 'Equipo completo, puede pasar', ''];
+  return ['info', 'Colóquese frente a la cámara', ''];
 }
-document.getElementById('typed').addEventListener('submit', async (e) => {
+
+function show([kind, text, hint]) {
+  document.documentElement.style.setProperty('--state', 'var(--' + kind + ')');
+  $('status').textContent = text;
+  $('hint').textContent = hint;
+}
+
+function updateWho() {
+  if (!waiting.includes(chosen)) chosen = waiting.length === 1 ? waiting[0] : null;
+  const who = $('who');
+  who.hidden = waiting.length < 2;
+  if (!who.hidden) {
+    const label = document.createElement('span');
+    label.textContent = 'Elija su número en la imagen:';
+    who.replaceChildren(label, ...waiting.map(id => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = '#' + id;
+      b.setAttribute('aria-pressed', String(id === chosen));
+      b.onclick = () => { chosen = id; updateWho(); };
+      return b;
+    }));
+  }
+  const off = !waiting.length;
+  $('matricula').disabled = off;
+  $('send').disabled = off || chosen === null;
+  $('matricula').placeholder = off ? 'Colóquese frente a la cámara' : 'A01234567';
+}
+
+async function refresh() {
+  let s;
+  try { s = await (await fetch('/status.json', {cache: 'no-store'})).json(); }
+  catch (e) { s = {age: null}; }
+  $('nocam').hidden = !(s.age === null || s.age > 5);
+  const next = (s.people || []).filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => p.id);
+  if (next.join() !== waiting.join()) { waiting = next; updateWho(); }
+  show(state(s));
+}
+
+$('typed').addEventListener('submit', async e => {
   e.preventDefault();
-  const msg = document.getElementById('typed-msg');
-  const input = document.getElementById('typed-matricula');
-  const id = Number(document.getElementById('typed-id').value);
-  if (!id) { msg.className = 'bad'; msg.textContent = 'Nadie espera credencial'; return; }
+  if (chosen === null) return;
+  $('send').disabled = true;
   try {
     const r = await fetch('/identify', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                        body: JSON.stringify({id, matricula: input.value})});
-    const answer = await r.json();
-    msg.className = answer.ok ? 'ok' : 'bad';
-    msg.textContent = answer.message;
-    if (answer.ok) input.value = '';
-  } catch (err) { msg.className = 'bad'; msg.textContent = 'Sin respuesta del detector'; }
-  setTimeout(() => { msg.textContent = ''; msg.className = ''; }, 8000);
+                                        body: JSON.stringify({id: chosen, matricula: $('matricula').value})});
+    const a = await r.json();
+    reply = a.ok ? ['ok', a.message, 'Ya puede pasar si lleva su equipo.'] : ['bad', a.message, 'Revise la matrícula e intente de nuevo.'];
+    if (a.ok) $('matricula').value = '';
+  } catch (err) {
+    reply = ['bad', 'Sin respuesta del detector', 'Intente de nuevo en unos segundos.'];
+  }
+  show(reply);
+  setTimeout(() => { reply = null; refresh(); }, 6000);
+  updateWho();
 });
 setInterval(refresh, 1000); refresh();
 </script>

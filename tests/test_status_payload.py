@@ -8,10 +8,10 @@ def result(track_id, verdict, missing=()):
 
 def test_waiting_people_are_reported_without_a_ppe_verdict():
     results = {1: result(1, Verdict.MISSING, ["cell phone"]), 2: result(2, Verdict.OK)}
-    people = status_payload(results, "", waiting=[1], names={2: "A01234567"})["people"]
-    assert people == [
-        {"id": 1, "verdict": "SIN_CREDENCIAL", "missing": [], "matricula": None},
-        {"id": 2, "verdict": "OK", "missing": [], "matricula": "A01234567"},
+    people = status_payload(results, "", waiting=[1])["people"]
+    assert people == [  # no matrículas: the page is for students
+        {"id": 1, "verdict": "SIN_CREDENCIAL", "missing": []},
+        {"id": 2, "verdict": "OK", "missing": []},
     ]
 
 
