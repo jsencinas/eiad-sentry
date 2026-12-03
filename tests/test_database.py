@@ -113,7 +113,7 @@ class FakeCursor:
             raise OSError("connection refused")
         if sql.lstrip().startswith("SELECT"):  # the list of registered students
             self.db.roster_reads += 1
-            self.rows = [(m, None) for m in sorted(self.db.registered)]
+            self.rows = [(m, self.db.names.get(m)) for m in sorted(self.db.registered)]
             return
         found = [(sql.find(f"public.{t}"), t) for t in ("incidencias", "personas", "accesos", "estado_laboratorio")]
         table = min((i, t) for i, t in found if i >= 0)[1]  # the table written to comes first
@@ -134,6 +134,7 @@ class FakeDB:
     def __init__(self):
         self.writes = []
         self.registered = {"A01234567"}
+        self.names = {}  # matrícula -> name as stored (absent: NULL)
         self.roster_reads = 0
         self.next_id = 100
         self.fail = False
@@ -324,3 +325,19 @@ def test_live_state_includes_the_waiting_count_only_with_credentials():
         writer.live({1: person(1, Verdict.OK)}, unidentified={1})
         writer.step()
         assert len(db.live_writes()[-1]) == size
+
+
+def test_a_placeholder_typed_as_a_name_counts_as_no_name():
+    # "NULL" or "(NULL)" typed in a database tool is text, not an empty name.
+    writer, db, _, _ = make_writer(credentials=True)
+    db.registered |= {"A01234568", "A01234569"}
+    db.names.update({"A01234567": "(NULL)", "A01234568": "null", "A01234569": "Ana López Ruiz"})
+    writer.step()
+    assert dict(writer.roster()) == {"A01234567": None, "A01234568": None, "A01234569": "Ana López Ruiz"}
+
+
+def test_the_name_from_the_credential_replaces_a_placeholder():
+    from sentry.database import FILL_NAME
+
+    assert "nombre IS NULL" in FILL_NAME and "'(null)'" not in FILL_NAME  # placeholders compared without brackets
+    assert "'null'" in FILL_NAME and "btrim" in FILL_NAME

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Callable, Collection, Mapping, Sequence
 
+from sentry.credentials import _BRACKETS, NO_NAME, real_name
 from sentry.smoothing import PersonResult, Verdict
 
 DB_ITEMS = ("coat",)
@@ -35,7 +36,11 @@ INSERT_INCIDENT = """
 
 # Credential check (migrations 005-006): registered students, by matrícula, and their entries.
 REGISTERED = "SELECT matricula, nombre FROM public.personas"
-FILL_NAME = "UPDATE public.personas SET nombre = %s WHERE matricula = %s AND nombre IS NULL"
+# Fill in the name only if it is empty, or a placeholder typed for one ("NULL", "(NULL)"...).
+FILL_NAME = (
+    "UPDATE public.personas SET nombre = %s WHERE matricula = %s AND (nombre IS NULL OR "
+    f"lower(btrim(nombre, '{_BRACKETS}')) IN ({', '.join(repr(w) for w in NO_NAME)}))"
+)
 # Records the student's entry (migration 007: entries only, the detector cannot
 # know when someone leaves the lab). No row if the student is not registered (any more).
 RECORD_ENTRY = """
@@ -309,7 +314,7 @@ class DatabaseWriter:
     def _read_roster(self) -> None:
         with self._cursor() as cur:
             cur.execute(REGISTERED, ())
-            roster = MappingProxyType({row[0]: row[1] for row in cur.fetchall()})
+            roster = MappingProxyType({row[0]: real_name(row[1]) for row in cur.fetchall()})
         with self._lock:
             self._roster = roster
 

@@ -12,6 +12,6 @@ def limpiar_nombre(nombre: object) -> str | None:
     if not isinstance(nombre, str):
         return None
     nombre = " ".join(nombre.split())
-    if not nombre or nombre.lower() in SIN_NOMBRE:
+    if nombre.strip(" ()[]<>{}").lower() in SIN_NOMBRE | {""}:  # "(NULL)", "[null]"...
         return None
     return nombre

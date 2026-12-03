@@ -141,6 +141,19 @@ def _words(name: str) -> list[str]:
     return [w for w in re.split(r"[^a-z]+", plain) if len(w) >= 3]
 
 
+# Words people type (or database tools show) to mean "no name", compared without
+# surrounding brackets: "NULL", "(NULL)" and "[null]" are all no name.
+NO_NAME = ("null", "none", "ninguno", "n/a", "na", "-", "")
+_BRACKETS = " ()[]<>{}"
+
+
+def real_name(name: str | None) -> str | None:
+    """A student's registered name, or None if it is empty or a placeholder such as "(NULL)"."""
+    if name is None or name.strip(_BRACKETS).lower() in NO_NAME:
+        return None
+    return name.strip()
+
+
 def names_match(read: str, registered: str, similar: float = 0.75) -> bool:
     """Does a name read by OCR (letters may be wrong, words missing) match a registered one?
 

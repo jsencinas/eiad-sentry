@@ -3,7 +3,7 @@ import pytest
 from sentry.association import Box, Person
 from sentry.credentials import (
     IdentityTracker, TextRead, assign_reads, check_read, find_matriculas, find_name, names_match,
-    typed_matricula,
+    real_name, typed_matricula,
 )
 
 
@@ -357,3 +357,12 @@ def test_the_fullest_name_read_from_the_card_is_kept():
     for read in ("Ana Sofía Ramírez Torres", "Ana Sofía Ram", "Ana Sofía Ramírez"):
         ids.note_name(1, read)
     assert ids.name_of(1) == "Ana Sofía Ramírez Torres"
+
+
+@pytest.mark.parametrize("stored", [None, "", "  ", "NULL", "(NULL)", "[null]", "<None>", "-", "n/a"])
+def test_placeholders_stored_as_a_name_mean_no_name(stored):
+    assert real_name(stored) is None
+
+
+def test_a_real_name_is_kept():
+    assert real_name("  Ana Sofía Ramírez Torres ") == "Ana Sofía Ramírez Torres"
