@@ -235,3 +235,6 @@ runs/
 out/
 last_frame.jpg
 
+
+# ESP32 WiFi credentials: copy secrets.example.h to secrets.h and fill it in
+secrets.h

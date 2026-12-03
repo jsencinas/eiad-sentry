@@ -19,7 +19,9 @@ ESP32-CAM (or laptop webcam) --MJPEG/WiFi--> Raspberry Pi 5: ppe_detector.py -->
 | `sentry/output.py` | Annotated frames, `on_violation` hook, console stats |
 | `sentry/web.py` | Live web viewer (MJPEG in the browser) |
 | `sentry/database.py` | Writes alerts and the live lab state to the lab-monitor PostgreSQL database |
-| `tools/` | ESP32-CAM simulator for the laptop, to test without the camera ([guide](tools/README.md)) |
+| `CAM/` | ESP32-CAM firmware (PlatformIO) that serves the MJPEG stream on the same network: `http://CAMERA_IP/stream`. WiFi credentials go in `CAM/src/secrets.h` (git-ignored, copy `secrets.example.h`). The camera is mounted sideways, so run the detector with `--rotate 270` |
+| `ALARM/` | ESP32 alarm (PlatformIO): reads `/api/epp` from the Pi every second and drives the buzzer, LEDs, servo and 16x2 LCD. The alarm sounds on `FALTA`; it stays off when the camera has no signal or the Pi cannot be reached. Credentials in `ALARM/src/secrets.h` (git-ignored) |
+| `tools/` | ESP32-CAM simulator for the laptop ([guide](tools/README.md)), recording training frames, and training and exporting the coat model ([guide](tools/training/README.md)) |
 | `tests/` | `pytest` tests; they need no camera, model or OpenCV |
 | `raspberry_setup.md` | How the Pi was connected to the Tec enterprise WiFi and Tailscale |
 
@@ -77,13 +79,13 @@ A stats line (analysis fps and inference time per frame) is printed every 5 s. A
 
 ## ESP32-CAM
 
-The camera and the Pi are on the same network (the Tec WiFi), and the detector reads the camera's stream directly. The camera is mounted sideways, so the Pi straightens the frames:
+The camera and the Pi are on the same network (the Tec WiFi), and the detector reads the camera's stream directly. The firmware is in `CAM/` (flash it with PlatformIO, or open it in the Arduino IDE with **PSRAM: Enabled**). The camera is mounted sideways, so the Pi straightens the frames:
 
 ```bash
 python ppe_detector.py --demo --source http://CAMERA_IP/stream --rotate 270 --save-dir out --web
 ```
 
-The camera's IP is printed on its serial monitor. The Tec network assigns it dynamically; a DHCP reservation for the camera's MAC keeps it fixed.
+The camera's IP is printed on its serial monitor (`Stream: http://.../stream`). The Tec network assigns it dynamically; a DHCP reservation for the camera's MAC keeps it fixed.
 
 ## Live web viewer
 
