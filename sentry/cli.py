@@ -313,7 +313,11 @@ def run(args) -> None:
         clog("[credential] Each person must show their credential before their PPE is checked")
 
     smoother = Smoother(required, window=args.window, min_samples=args.min_samples)
-    alerts = AlertDispatcher(Cooldown(args.cooldown), args.save_dir, hook=violation)
+    def person(track_id):
+        # The tracker renumbers people; their matrícula stays the same.
+        return identities.identities.get(track_id, track_id) if identities is not None else track_id
+
+    alerts = AlertDispatcher(Cooldown(args.cooldown), args.save_dir, hook=violation, key=person)
     stats = StatsPrinter(args.stats_interval)
 
     hub = viewer = None

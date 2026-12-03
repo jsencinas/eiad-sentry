@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Collection, Mapping, Sequence
+from typing import Callable, Collection, Hashable, Mapping, Sequence
 
 import cv2
 
@@ -144,15 +144,20 @@ def on_violation(person_id: int, missing: Sequence[str], frame, save_dir: Path |
 
 @dataclass
 class AlertDispatcher:
-    """Calls the violation hook for MISSING people, at most once per cooldown each."""
+    """Calls the violation hook for MISSING people, at most once per cooldown each.
+
+    `key` names the person behind a track ID (their matrícula once identified), so a
+    person the tracker renumbers keeps the same cooldown instead of starting a new one.
+    """
 
     cooldown: Cooldown
     save_dir: Path | None = None
     hook: Callable[..., object] = on_violation
+    key: Callable[[int], Hashable] = lambda track_id: track_id
 
     def __call__(self, results: Mapping[int, PersonResult], annotated_frame) -> None:
         for track_id, result in results.items():
-            if result.verdict is Verdict.MISSING and self.cooldown.ready(track_id):
+            if result.verdict is Verdict.MISSING and self.cooldown.ready(self.key(track_id)):
                 self.hook(track_id, list(result.missing), annotated_frame, self.save_dir)
 
 
