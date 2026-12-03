@@ -132,19 +132,19 @@ A Google Coral USB Accelerator runs the model about 6x faster than the Pi's CPU 
 
 ## Lab-monitor database
 
-With `--db`, the detector writes to the lab-monitor dashboard's PostgreSQL database. It needs migration `004_faltantes_y_permisos.sql` from the `lab-monitor` branch, and `pip install "psycopg[binary]"`.
+With `--db`, the detector writes to the lab-monitor dashboard's PostgreSQL database. It needs the migrations in `lab-monitor/migrations` up to `008_solo_bata.sql`, and `pip install "psycopg[binary]"`.
 
 ```bash
 python ppe_detector.py --demo --require "cell phone" --source http://ESP32_IP/stream --save-dir out \
-    --db postgresql:///lab_monitor --db-map "cell phone=glasses+coat"
+    --db postgresql:///lab_monitor --db-map "cell phone=coat"
 ```
 
 | Table | What the detector writes |
 |---|---|
-| `incidencias` | One row per alert: `falta_lentes`, `falta_bata`, the readable `faltante` text, the photo path and the person's track number |
-| `estado_laboratorio` | Live state every 2 s and on every change: people in view (`cantidad_personas`), how many lack glasses (`sin_lentes`) or a coat (`sin_bata`), and `deteccion_estado`. If no frames arrive for 5 s, or the detector stops, it becomes `SIN_SENAL` |
+| `incidencias` | One row per alert (no lab coat): `falta_bata`, the readable `faltante` text, the photo path and the person's track number |
+| `estado_laboratorio` | Live state every 2 s and on every change: people in view (`cantidad_personas`), how many lack a lab coat (`sin_bata`), and `deteccion_estado`. If no frames arrive for 5 s, or the detector stops, it becomes `SIN_SENAL` |
 
-The database only knows two items, safety glasses and lab coat. The real model's `glasses` and `coat` map to them by themselves. In demo mode, `--db-map` says which one each substitute object stands for. `glasses+coat` makes one object stand for both: a person without it lacks safety glasses and a lab coat.
+The database only knows one item, the lab coat (safety glasses were removed in migration 008). The model's `coat` maps to it by itself. In demo mode, `--db-map` says that the substitute object stands for the coat.
 
 Database writes happen in a background thread: if the database is slow or down, detection carries on, alerts wait in a queue, and writing resumes when it is back (`[db] Writing again`).
 
@@ -173,7 +173,7 @@ pip install --no-deps rapidocr
 ```
 python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--require OBJECTS] [--model WEIGHTS]
     [--conf 0.4] [--imgsz 640] [--save-dir out] [--cooldown 10] [--show]
-    [--web] [--web-host HOST] [--web-port 8082] [--credential [--capture-url URL|none] [--credential-debug]] [--db DSN] [--db-map ITEM=glasses|coat|glasses+coat]
+    [--web] [--web-host HOST] [--web-port 8082] [--credential [--capture-url URL|none] [--credential-debug]] [--db DSN] [--db-map ITEM=coat]
     [--window 15] [--min-samples 5] [--stats-interval 5]
 ```
 
@@ -193,7 +193,7 @@ python ppe_detector.py --source SOURCE [--rotate 0|90|180|270] [--demo] [--requi
 | `--web-host` | Tailscale IP | Address the viewer listens on |
 | `--web-port` | `8082` | Viewer port (8081 is the simulator, 81 the ESP32-CAM) |
 | `--db` | off | Write alerts and the live state to the lab-monitor database |
-| `--db-map` | none | Demo: which database item (`glasses`, `coat`, or both: `glasses+coat`) each substitute object stands for |
+| `--db-map` | none | Demo: the substitute object that stands for the lab coat (`ITEM=coat`) |
 | `--window` | `15` | Frames in the majority vote window |
 | `--min-samples` | `5` | Samples needed before deciding |
 | `--stats-interval` | `5` | Seconds between stats lines |
