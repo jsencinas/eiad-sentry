@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 
 from epp import estado_epp
+from nombres import limpiar_nombre
 
 # Ejemplo: export DATABASE_URL="postgresql://localhost/lab_monitor"
 DATABASE_URL = os.environ["DATABASE_URL"]
@@ -63,8 +64,7 @@ def registrar_estudiante():
     matricula = d["matricula"].strip().upper()
     if not MATRICULA.match(matricula):
         return jsonify(error="La matrícula debe ser A0 o L0 seguida de 7 dígitos, por ejemplo A01234567"), 400
-    nombre = d.get("nombre")
-    nombre = " ".join(nombre.split()) if isinstance(nombre, str) and nombre.strip() else None
+    nombre = limpiar_nombre(d.get("nombre"))
     fila = consulta("""
         INSERT INTO personas (matricula, nombre) VALUES (%s, %s)
         ON CONFLICT (matricula) DO NOTHING
