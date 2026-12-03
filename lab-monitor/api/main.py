@@ -30,9 +30,9 @@ def get_alarm():
             with conn.cursor() as cur:
 
                 cur.execute("""
-                    	SELECT modo_alerta
-    			FROM estado_laboratorio
-    			WHERE id = 1;
+                    	SELECT personas, proteccion, modo_alerta, deteccion_estado
+			FROM estado_laboratorio
+			WHERE id = 1;
                 """)
 
                 result = cur.fetchone()
@@ -43,17 +43,19 @@ def get_alarm():
                         "message": "System state not found"
                     }
 
-                alarm_active = result[0]
+                personas, bata, modo_alarma, deteccion_estado = result
 
                 return {
-                    "success": True,
-                    "alarm": {
-                        "active": alarm_active
-                    }
+  			"success": True,
+  			"personas": personas,
+  			"bata": bata,
+  			"modo_alarma": modo_alarma,
+			"deteccion_estado": deteccion_estado
                 }
 
-    except Exception:
-        return{
-            "success": False,
-            "message": "Database connection or query failed"
-        }
+    except Exception as error:
+    	print(f"Database error: {error}")
+    	return {
+        	"success": False,
+        	"message": str(error)
+    	}
