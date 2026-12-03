@@ -189,162 +189,247 @@ class FrameHub:
         return self._closed
 
 
-PAGE = """<!doctype html>
+PAGE = """<!DOCTYPE html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Entrada al laboratorio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --page: #e6eaee; --panel: #ffffff; --ink: #18232e; --muted: #5b6875; --line: #c9d1d9;
-    --ok: #1d7f45; --wait: #b26a00; --bad: #c0262d; --info: #1f5fa8;
-    --state: var(--info);
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body {
-    margin: 0; background: var(--page); color: var(--ink);
-    font: 18px/1.4 "Atkinson Hyperlegible", system-ui, sans-serif;
-    display: grid; grid-template-rows: minmax(0, 1fr) auto;
-  }
-  .view { min-height: 0; padding: 16px 16px 0; display: flex; justify-content: center; }
-  .frame {
-    position: relative; height: 100%; max-width: 100%; aspect-ratio: 3 / 4;
-    background: #000; border-radius: 10px 10px 0 0; overflow: hidden;
-  }
-  .frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .frame p {
-    position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 24px;
-    color: #c9d1d9; text-align: center;
-  }
-  [hidden] { display: none !important; }
-  .panel {
-    background: var(--panel); border-top: 8px solid var(--state);
-    padding: 18px 16px 22px; transition: border-color .3s;
-  }
-  .inner { max-width: 760px; margin: 0 auto; }
-  #status { margin: 0; font-size: clamp(26px, 4.5vw, 40px); font-weight: 700; line-height: 1.15; color: var(--state); }
-  #hint { margin: 6px 0 0; color: var(--muted); min-height: 1.4em; }
-  form { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-  form > label { display: block; font-weight: 700; margin-bottom: 8px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; }
-  input {
-    flex: 1 1 12ch; min-width: 0; font: inherit; font-size: 26px; letter-spacing: .08em;
-    padding: 10px 14px; border: 2px solid var(--line); border-radius: 8px; color: var(--ink);
-    text-transform: uppercase; font-variant-numeric: tabular-nums;
-  }
-  input::placeholder { color: #a3adb7; letter-spacing: .08em; }
-  button {
-    font: inherit; font-weight: 700; padding: 10px 22px; border-radius: 8px; border: 2px solid var(--ink);
-    background: var(--ink); color: #fff; cursor: pointer;
-  }
-  button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
-  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
-  #who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--muted); }
-  #who button { background: var(--panel); color: var(--ink); padding: 6px 16px; }
-  #who button[aria-pressed="true"] { background: var(--wait); border-color: var(--wait); color: #fff; }
-  @media (max-height: 560px) { .panel { padding-top: 10px; } form { margin-top: 10px; padding-top: 10px; } }
-  @media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
+/* Same look as the lab-monitor dashboard (lab-monitor/static/index.html), without its admin controls. */
+:root{
+  color-scheme:dark;
+  --paper:#1A2120;
+  --surface:#232C2A;
+  --raise:#2C3734;
+  --ink:#E7EDEA;
+  --muted:#9CABA5;
+  --line:#35413D;
+  --safe:#22A874;
+  --hazard:#F2B705;
+  --tape:#141917;
+  --stop:#F0544D;
+  --frame:var(--safe);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0}
+html{background:var(--paper)}
+body{min-height:100vh;background:var(--paper);color:var(--ink);font:400 16px/1.5 Archivo,system-ui,sans-serif;padding:28px 24px 48px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:disabled{cursor:not-allowed;opacity:.55}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+[hidden]{display:none!important}
+
+.wrap{max-width:1160px;margin:0 auto}
+
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;font-stretch:125%;letter-spacing:-.01em;line-height:1.1}
+.status{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;padding:7px 14px 7px 12px;border-radius:99px;background:var(--surface);border:1px solid var(--line)}
+.status::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--frame)}
+.status.lost::before{background:var(--stop)}
+
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}
+.frame{width:min(100%,calc((100vh - 330px) * 4 / 3));min-width:min(100%,420px);justify-self:center}
+.cam{position:relative;aspect-ratio:4/3;width:100%;background:#0C100F;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+.cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;display:block}
+.ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#C9D1CD;max-width:42ch;margin:auto}
+.ph svg{width:44px;height:44px;opacity:.7}
+.ph strong{color:#fff;font-weight:600;font-size:17px}
+
+.rail{background:var(--surface);border:1px solid var(--line);border-radius:18px;display:flex;flex-direction:column}
+.rail>*+*{border-top:1px solid var(--line)}
+.block{padding:20px}
+.count{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.count b{font-size:56px;font-weight:700;font-stretch:110%;line-height:1;font-variant-numeric:tabular-nums}
+.count span{color:var(--muted)}
+.people-block{display:flex;flex-direction:column;gap:14px}
+.missing{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+.missing li{display:flex;justify-content:space-between;gap:12px;color:var(--muted)}
+.missing b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.missing li.bad,.missing li.bad b{color:var(--hazard)}
+.signal{font-size:14px;color:var(--muted)}
+.signal.lost{color:var(--stop)}
+.read{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:#163D2E;border-left:4px solid var(--safe)}
+.read strong{font-weight:700;font-size:17px}
+.read span{color:#BFE3D2;font-variant-numeric:tabular-nums}
+.read.warn{background:#3D3416;border-left-color:var(--hazard)}
+.read.warn span{color:#EBDDB0}
+
+.manual{margin-top:30px}
+.manual h2{font-size:18px;font-weight:700;margin-bottom:4px}
+.sum{color:var(--muted);margin-bottom:12px}
+.reg{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.reg label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+.reg input{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-weight:400;font-size:16px}
+.reg #matricula{width:14ch;text-transform:uppercase;font-variant-numeric:tabular-nums}
+.reg .who{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+.reg .who div{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:var(--paper);font-weight:600}
+.chip[aria-pressed="true"]{background:var(--hazard);border-color:var(--hazard);color:var(--tape)}
+.btn{padding:10px 18px;border-radius:10px;background:var(--ink);color:var(--paper);font-weight:600}
+.reg .msg{flex-basis:100%;font-size:14px;color:var(--muted)}
+.reg .msg.err{color:var(--stop)}
+.reg .msg.ok{color:var(--safe)}
+
+@media (max-width:880px){
+  body{padding:16px 16px 40px}
+  .stage{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important}
+}
 </style>
 </head>
 <body>
-<main class="view">
-  <div class="frame">
-    <img id="cam" src="/stream" alt="Cámara de la entrada con la detección del equipo">
-    <p id="nocam" hidden>La cámara no envía imagen</p>
-  </div>
-</main>
-<section class="panel" aria-live="polite">
-  <div class="inner">
-    <p id="status">Conectando con la cámara…</p>
-    <p id="hint"></p>
-    <form id="typed">
-      <label for="matricula">¿Su credencial no se lee? Escriba su matrícula</label>
-      <div id="who" hidden></div>
-      <div class="row">
-        <input id="matricula" placeholder="A01234567" maxlength="12" autocomplete="off" inputmode="text" disabled>
-        <button id="send" type="submit" disabled>Registrar</button>
+<div class="wrap">
+
+  <header class="top">
+    <h1>Entrada al laboratorio</h1>
+    <span class="status" id="status" role="status">Conectando…</span>
+  </header>
+
+  <section class="stage">
+    <div class="frame">
+      <div class="cam">
+        <img id="camImg" src="/stream" alt="Cámara de la entrada con la detección del equipo">
+        <div class="ph" id="camPh" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <strong>La cámara no envía imagen</strong>
+          <span>Avise al responsable del laboratorio.</span>
+        </div>
       </div>
+    </div>
+
+    <aside class="rail">
+      <div class="block people-block">
+        <div class="count">
+          <span>Personas en cámara</span>
+          <b id="people">0</b>
+        </div>
+        <ul class="missing" aria-label="Equipo que falta ahora">
+          <li id="noGlassesRow">Sin lentes de seguridad <b id="noGlasses">0</b></li>
+          <li id="noCoatRow">Sin bata <b id="noCoat">0</b></li>
+          <li id="noIdRow">Sin credencial <b id="noId">0</b></li>
+        </ul>
+        <div class="read warn" id="notice" role="status" hidden>
+          <strong id="noticeTitle"></strong>
+          <span id="noticeText"></span>
+        </div>
+        <span class="signal" id="signal" role="status"></span>
+      </div>
+    </aside>
+  </section>
+
+  <section class="manual">
+    <h2>¿Su credencial no se lee?</h2>
+    <p class="sum">Escriba su matrícula mientras está frente a la cámara.</p>
+    <form class="reg" id="typed">
+      <div class="who" id="who" hidden>
+        Su número en la imagen
+        <div id="whoChips"></div>
+      </div>
+      <label>Matrícula
+        <input id="matricula" maxlength="12" placeholder="A01234567" autocomplete="off" disabled>
+      </label>
+      <button class="btn" id="send" disabled>Registrar matrícula</button>
+      <span class="msg" id="msg" role="status">Colóquese frente a la cámara para escribir su matrícula.</span>
     </form>
-  </div>
-</section>
+  </section>
+</div>
+
 <script>
-const ITEMS = {coat: 'bata', glasses: 'lentes de seguridad', boots: 'botas'};
 const $ = id => document.getElementById(id);
-let chosen = null, waiting = [], reply = null;
+let chosen = null, waiting = [], typedNotice = null;
 
-function state(s) {
-  if (s.age === null || s.age > 5) return ['bad', 'La cámara no envía imagen', 'Avise al responsable del laboratorio.'];
-  if (reply) return reply;
-  if (s.unregistered) return ['bad', 'Matrícula ' + s.unregistered + ' no registrada', 'Pida al responsable que la registre.'];
-  if (s.taking_photo) return ['info', 'Tomando foto, no mueva la credencial', ''];
-  if (s.card_seen) return ['info', 'Credencial detectada, manténgala quieta', ''];
-  const people = s.people || [];
-  if (waiting.length) return ['wait', 'Muestre su credencial a la cámara', 'Sosténgala de frente, con la matrícula visible.'];
-  const missing = [...new Set(people.flatMap(p => p.missing))];
-  if (missing.length) return ['bad', 'Falta: ' + missing.map(m => ITEMS[m] || m).join(', '), 'Póngase el equipo antes de entrar.'];
-  if (people.some(p => p.verdict === 'PENDING')) return ['info', 'Verificando el equipo…', ''];
-  if (people.length) return ['ok', 'Equipo completo, puede pasar', ''];
-  return ['info', 'Colóquese frente a la cámara', ''];
-}
+function lost(s) { return s.age === null || s.age > 5; }
 
-function show([kind, text, hint]) {
-  document.documentElement.style.setProperty('--state', 'var(--' + kind + ')');
-  $('status').textContent = text;
-  $('hint').textContent = hint;
+function notice(s) {
+  if (typedNotice) return typedNotice;
+  if (s.unregistered) return ['warn', 'Matrícula no registrada', s.unregistered];
+  if (s.taking_photo) return ['warn', 'Tomando foto', 'No mueva la credencial'];
+  if (s.card_seen && waiting.length) return ['warn', 'Credencial detectada', 'Manténgala quieta'];
+  if (waiting.length) return ['warn', 'Muestre su credencial', 'De frente a la cámara, con la matrícula visible'];
+  return null;
 }
 
 function updateWho() {
   if (!waiting.includes(chosen)) chosen = waiting.length === 1 ? waiting[0] : null;
-  const who = $('who');
-  who.hidden = waiting.length < 2;
-  if (!who.hidden) {
-    const label = document.createElement('span');
-    label.textContent = 'Elija su número en la imagen:';
-    who.replaceChildren(label, ...waiting.map(id => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = '#' + id;
-      b.setAttribute('aria-pressed', String(id === chosen));
-      b.onclick = () => { chosen = id; updateWho(); };
-      return b;
-    }));
+  $('who').hidden = waiting.length < 2;
+  $('whoChips').replaceChildren(...waiting.map(id => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = '#' + id;
+    b.setAttribute('aria-pressed', String(id === chosen));
+    b.onclick = () => { chosen = id; updateWho(); };
+    return b;
+  }));
+  $('matricula').disabled = !waiting.length;
+  $('send').disabled = !waiting.length || chosen === null;
+  if (!$('msg').classList.contains('ok') && !$('msg').classList.contains('err')) {
+    $('msg').textContent = !waiting.length ? 'Colóquese frente a la cámara para escribir su matrícula.'
+        : chosen === null ? 'Elija su número en la imagen.' : 'A0 o L0 seguida de 7 dígitos.';
   }
-  const off = !waiting.length;
-  $('matricula').disabled = off;
-  $('send').disabled = off || chosen === null;
-  $('matricula').placeholder = off ? 'Colóquese frente a la cámara' : 'A01234567';
+}
+
+function count(id, n) {
+  $(id).textContent = n;
+  $(id + 'Row').classList.toggle('bad', n > 0);
 }
 
 async function refresh() {
   let s;
   try { s = await (await fetch('/status.json', {cache: 'no-store'})).json(); }
   catch (e) { s = {age: null}; }
-  $('nocam').hidden = !(s.age === null || s.age > 5);
-  const next = (s.people || []).filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => p.id);
+  const noSignal = lost(s), people = noSignal ? [] : (s.people || []);
+
+  $('camPh').hidden = !noSignal;
+  $('status').classList.toggle('lost', noSignal);
+  $('status').textContent = noSignal ? 'Sin señal' : 'Sistema activo';
+
+  $('people').textContent = noSignal ? '–' : people.length;
+  count('noGlasses', people.filter(p => p.missing.includes('glasses')).length);
+  count('noCoat', people.filter(p => p.missing.includes('coat')).length);
+  count('noId', people.filter(p => p.verdict === 'SIN_CREDENCIAL').length);
+
+  const next = people.filter(p => p.verdict === 'SIN_CREDENCIAL').map(p => p.id);
   if (next.join() !== waiting.join()) { waiting = next; updateWho(); }
-  show(state(s));
+
+  const n = noSignal ? null : notice(s);
+  $('notice').hidden = !n;
+  if (n) {
+    $('notice').className = n[0] === 'ok' ? 'read' : 'read warn';
+    $('noticeTitle').textContent = n[1];
+    $('noticeText').textContent = n[2];
+  }
+  const sig = $('signal');
+  sig.classList.toggle('lost', noSignal);
+  sig.textContent = noSignal ? 'La cámara no envía imagen: avise al responsable'
+      : people.some(p => p.verdict === 'PENDING') ? 'Verificando el equipo…' : '';
 }
 
 $('typed').addEventListener('submit', async e => {
   e.preventDefault();
   if (chosen === null) return;
+  const msg = $('msg');
   $('send').disabled = true;
   try {
     const r = await fetch('/identify', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                         body: JSON.stringify({id: chosen, matricula: $('matricula').value})});
     const a = await r.json();
-    reply = a.ok ? ['ok', a.message, 'Ya puede pasar si lleva su equipo.'] : ['bad', a.message, 'Revise la matrícula e intente de nuevo.'];
-    if (a.ok) $('matricula').value = '';
+    msg.className = 'msg ' + (a.ok ? 'ok' : 'err');
+    msg.textContent = a.message;
+    if (a.ok) {
+      $('matricula').value = '';
+      typedNotice = ['ok', 'Matrícula registrada', 'Ya puede pasar si lleva su equipo'];
+    }
   } catch (err) {
-    reply = ['bad', 'Sin respuesta del detector', 'Intente de nuevo en unos segundos.'];
+    msg.className = 'msg err';
+    msg.textContent = 'El detector no respondió. Intente de nuevo.';
   }
-  show(reply);
-  setTimeout(() => { reply = null; refresh(); }, 6000);
+  setTimeout(() => { msg.className = 'msg'; typedNotice = null; updateWho(); }, 6000);
   updateWho();
+  refresh();
 });
 setInterval(refresh, 1000); refresh();
 </script>
